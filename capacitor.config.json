@@ -1,0 +1,18 @@
+{
+  "appId": "de.catnip.app",
+  "appName": "Catnip",
+  "webDir": "public",
+  "server": {
+    "url": "https://catnip-app.pages.dev",
+    "androidScheme": "https",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    }
+  }
+}

@@ -1,0 +1,107 @@
+name: Android-APK bauen
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: ["main", "ccr-**"]
+    paths:
+      - "public/**"
+      - "scripts/**"
+      - "capacitor.config.json"
+      - "package.json"
+      - "package-lock.json"
+      - "google-services.json"
+      - ".github/workflows/android.yml"
+
+permissions:
+  contents: read
+
+env:
+  # Neutrale Server-Adresse (Cloudflare Pages). Kann als Repo-Variable CATNIP_URL überschrieben werden.
+  CATNIP_URL: ${{ vars.CATNIP_URL || 'https://catnip-app.pages.dev' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Prüfungen (Syntax + keine Kontonamen)
+        run: node scripts/check.mjs
+
+      - name: Abhängigkeiten installieren
+        run: npm ci
+
+      - name: Android-Projekt erzeugen
+        run: npx cap add android
+
+      # Fester Signaturschlüssel, sonst lässt Android keine Updates zu ("Pakete stehen in Konflikt").
+      - name: Signaturschlüssel einrichten
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_B64" ]; then echo "::warning::ANDROID_KEYSTORE_B64 fehlt"; exit 0; fi
+          echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/catnip.keystore"
+          echo "CATNIP_KEYSTORE=$RUNNER_TEMP/catnip.keystore" >> "$GITHUB_ENV"
+          if [ -n "$ANDROID_KEYSTORE_PASSWORD" ]; then echo "CATNIP_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"; fi
+
+      # Firebase-Konfiguration: entweder als Datei im Repo oder als Secret GOOGLE_SERVICES_JSON
+      - name: Firebase-Konfiguration
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ ! -f google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > google-services.json
+          fi
+          if [ -f google-services.json ]; then node scripts/check.mjs; fi
+
+      - name: Server-Adresse eintragen
+        run: |
+          node -e 'const f="capacitor.config.json";const c=JSON.parse(require("fs").readFileSync(f));c.server.url=process.env.CATNIP_URL;require("fs").writeFileSync(f,JSON.stringify(c,null,2))'
+          cat capacitor.config.json
+
+      - name: Android-Projekt anpassen
+        run: node scripts/patch-android.mjs
+
+      - name: Web-Dateien synchronisieren
+        run: npx cap sync android
+
+      - name: APK bauen
+        run: |
+          cd android
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/catnip.apk"
+
+      - name: APK prüfen (keine Kontonamen, Signatur)
+        run: |
+          node scripts/check.mjs catnip.apk
+          AS=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          "$AS" verify --print-certs catnip.apk | grep -iE "DN|SHA-256" || true
+
+      - name: APK als Artefakt
+        uses: actions/upload-artifact@v4
+        with:
+          name: catnip-apk
+          path: catnip.apk
+          if-no-files-found: error
+
+      - name: APK auf den Server laden (Update-Hinweis in der App)
+        env:
+          APK_HOOK_SECRET: ${{ secrets.APK_HOOK_SECRET }}
+        run: |
+          if [ -z "$APK_HOOK_SECRET" ]; then echo "::warning::APK_HOOK_SECRET fehlt – nicht hochgeladen"; exit 0; fi
+          curl -fsS -X POST "$CATNIP_URL/api/app-update/upload?build=${{ github.run_number }}&sha=${{ github.sha }}" \
+            -H "content-type: application/vnd.android.package-archive" -H "x-apk-hook: $APK_HOOK_SECRET" \
+            --data-binary @catnip.apk || echo "::warning::Hochladen fehlgeschlagen (Build ist trotzdem fertig)"

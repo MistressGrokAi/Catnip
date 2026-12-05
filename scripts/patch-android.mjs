@@ -1,0 +1,132 @@
+// Passt das (im CI jedes Mal frisch erzeugte) Android-Projekt an. Idempotent.
+// Aufruf nach `npx cap add android`, vor `npx cap sync android`.
+import fs from "fs";
+
+const APP = "android/app";
+const MANIFEST = APP + "/src/main/AndroidManifest.xml";
+const APP_GRADLE = APP + "/build.gradle";
+const RES = APP + "/src/main/res";
+const PKG_DIR = APP + "/src/main/java/de/catnip/app";
+
+const read = (f) => fs.readFileSync(f, "utf8");
+const write = (f, s) => { fs.mkdirSync(f.replace(/\/[^/]+$/, ""), { recursive: true }); fs.writeFileSync(f, s); };
+const log = (s) => console.log("• " + s);
+
+// 1) Berechtigungen
+const PERMISSIONS = [
+  "android.permission.INTERNET",
+  "android.permission.POST_NOTIFICATIONS",
+  "android.permission.VIBRATE",
+  "android.permission.REQUEST_INSTALL_PACKAGES",
+  "android.permission.CAMERA",
+];
+let xml = read(MANIFEST);
+const add = PERMISSIONS.filter((p) => !xml.includes(`android:name="${p}"`)).map((p) => `    <uses-permission android:name="${p}" />`);
+if (!xml.includes("android.hardware.camera")) add.push('    <uses-feature android:name="android.hardware.camera" android:required="false" />');
+if (add.length) { xml = xml.replace(/(<manifest[^>]*>)/, `$1\n${add.join("\n")}`); log("Berechtigungen: " + add.length); }
+
+// 2) Standard-Icon und -Kanal für Benachrichtigungen (FCM)
+if (!xml.includes("default_notification_icon")) {
+  xml = xml.replace(/(<application[^>]*>)/, `$1
+        <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_icon" />
+        <meta-data android:name="com.google.firebase.messaging.default_notification_color" android:resource="@color/catnip_accent" />
+        <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="messages" />`);
+  log("FCM-Standardwerte im Manifest");
+}
+// Eingaben beim Drehen nicht verlieren (Capacitor setzt das meist schon – sicherheitshalber)
+xml = xml.replace(/android:configChanges="[^"]*"/, 'android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"');
+if (!xml.includes("windowSoftInputMode")) xml = xml.replace(/(<activity[^>]*?android:name="\.MainActivity")/, '$1\n            android:windowSoftInputMode="adjustResize"');
+write(MANIFEST, xml);
+
+// 3) FileProvider-Pfade (Update-Download liegt im Cache)
+write(RES + "/xml/file_paths.xml", `<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <external-path name="my_images" path="." />
+    <cache-path name="my_cache_images" path="." />
+</paths>
+`);
+if (!read(MANIFEST).includes(".fileprovider")) {
+  const m = read(MANIFEST).replace(/<\/application>/, `    <provider android:name="androidx.core.content.FileProvider" android:authorities="\${applicationId}.fileprovider" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
+        </provider>
+    </application>`);
+  write(MANIFEST, m);
+  log("FileProvider eingetragen");
+}
+
+// 4) Eigene Java-Klasse + Registrierung in MainActivity
+fs.copyFileSync("scripts/native/CatnipNative.java", PKG_DIR + "/CatnipNative.java");
+const MAIN = PKG_DIR + "/MainActivity.java";
+let main = read(MAIN);
+if (!main.includes("registerPlugin(CatnipNative.class)")) {
+  main = `package de.catnip.app;
+
+import android.os.Bundle;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(CatnipNative.class);
+        super.onCreate(savedInstanceState);
+    }
+}
+`;
+  write(MAIN, main);
+  log("MainActivity: CatnipNative registriert");
+}
+
+// 5) Icons (adaptiv, Vektor) + Benachrichtigungs-Icon + Farbe
+for (const f of ["ic_launcher_foreground", "ic_launcher_background", "ic_stat_icon"]) {
+  write(RES + "/drawable/" + f + ".xml", read("scripts/native/" + f + ".xml"));
+}
+for (const f of ["ic_launcher", "ic_launcher_round"]) write(RES + "/mipmap-anydpi-v26/" + f + ".xml", read("scripts/native/ic_launcher.xml"));
+// Alte PNG-Vordergründe von Capacitor entfernen, damit nur unser Vektor gilt
+for (const d of fs.readdirSync(RES)) {
+  if (!d.startsWith("mipmap-") || d.includes("anydpi")) continue;
+  for (const f of ["ic_launcher_foreground.png"]) { try { fs.unlinkSync(RES + "/" + d + "/" + f); } catch {} }
+}
+write(RES + "/values/catnip_colors.xml", `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="catnip_accent">#7C5CBF</color>
+</resources>
+`);
+log("Icons eingespielt");
+
+// 6) Version = GitHub-Build-Nummer; fester Signaturschlüssel; (die APK wird im Workflow zusätzlich auf verräterische Namen geprüft)
+let g = read(APP_GRADLE);
+const run = parseInt(process.env.GITHUB_RUN_NUMBER || "0", 10);
+if (run > 0) {
+  g = g.replace(/versionCode\s+\d+/, "versionCode " + run).replace(/versionName\s+"[^"]*"/, 'versionName "1.' + run + '"');
+  log("versionCode " + run);
+}
+const ks = process.env.CATNIP_KEYSTORE;
+if (ks && fs.existsSync(ks) && !g.includes("CATNIP_KEYSTORE")) {
+  g = g.replace(/android\s*\{/, `android {
+    signingConfigs {
+        debug {
+            storeFile file(System.getenv("CATNIP_KEYSTORE"))
+            storePassword System.getenv("CATNIP_KEYSTORE_PASSWORD") ?: "android"
+            keyAlias "catnip"
+            keyPassword System.getenv("CATNIP_KEYSTORE_PASSWORD") ?: "android"
+        }
+    }`);
+  log("Fester Signaturschlüssel");
+} else if (!ks) console.log("::warning::Kein CATNIP_KEYSTORE – zufälliger Debug-Schlüssel, Updates aus der App klappen dann nicht.");
+write(APP_GRADLE, g);
+
+// 7) Firebase nur, wenn google-services.json da ist (sonst bleibt der Build grün, Push ist dann aus)
+if (fs.existsSync("google-services.json")) {
+  fs.copyFileSync("google-services.json", APP + "/google-services.json");
+  let pg = read("android/build.gradle");
+  if (!pg.includes("com.google.gms:google-services")) {
+    pg = pg.replace(/dependencies\s*\{/, "dependencies {\n        classpath 'com.google.gms:google-services:4.4.2'");
+    write("android/build.gradle", pg);
+  }
+  g = read(APP_GRADLE);
+  if (!g.includes("com.google.gms.google-services")) write(APP_GRADLE, g + "\napply plugin: 'com.google.gms.google-services'\n");
+  log("Firebase/FCM aktiv");
+} else {
+  console.log("::warning::google-services.json fehlt – Push auf Android ist in diesem Build aus.");
+}
+console.log("Android-Projekt angepasst.");

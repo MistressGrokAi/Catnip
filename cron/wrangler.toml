@@ -1,0 +1,19 @@
+# Kleiner Worker NUR für die Zeitsteuerung (Termin-Erinnerungen).
+# Er hat absichtlich keine öffentliche Adresse (workers_dev = false).
+name = "catnip-cron"
+main = "index.js"
+compatibility_date = "2025-06-01"
+workers_dev = false
+preview_urls = false
+
+[triggers]
+crons = ["* * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "catnip-db"
+database_id = "f1589d99-089f-4984-9ddc-9f188acdabde"
+
+[[kv_namespaces]]
+binding = "FILES"
+id = "e5c3a779f1c44341a565976091897291"

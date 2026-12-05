@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#7c5cbf" />
+  <title>Catnip installieren</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css?v=1" />
+</head>
+<body>
+  <div class="login">
+    <div class="login-card">
+      <img src="/icon.svg" alt="" class="login-logo" />
+      <h1>Catnip</h1>
+      <div class="card" style="text-align:left">
+        <h2>📱 Android</h2>
+        <p class="muted">Gib deinen Zugangscode ein und lade die App herunter. Danach die Datei öffnen und „Installieren“ tippen
+          (beim ersten Mal fragt Android, ob der Browser Apps installieren darf).</p>
+        <form id="f" class="form">
+          <label>Zugangscode<input type="text" id="code" autocapitalize="off" autocorrect="off" spellcheck="false" required /></label>
+          <button class="primary" type="submit">App herunterladen</button>
+          <p id="msg" class="error" hidden></p>
+        </form>
+      </div>
+      <div class="card" style="text-align:left">
+        <h2>🍎 iPhone</h2>
+        <p class="muted">Diese Seite in <b>Safari</b> öffnen → Teilen-Knopf → „Zum Home-Bildschirm“. Dann Catnip vom
+          Home-Bildschirm aus öffnen und unter „Mehr“ die Benachrichtigungen aktivieren.</p>
+        <a class="ghost small" href="/" style="display:inline-block;text-decoration:none">Catnip im Browser öffnen</a>
+      </div>
+    </div>
+  </div>
+  <script>
+    document.getElementById("f").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const code = document.getElementById("code").value.trim();
+      const msg = document.getElementById("msg");
+      msg.hidden = true;
+      const r = await fetch("/api/me", { headers: { authorization: "Bearer " + code } });
+      if (!r.ok) { msg.textContent = "Dieser Code passt nicht."; msg.hidden = false; return; }
+      location.href = "/api/app-update/apk?t=" + encodeURIComponent(code);
+    });
+  </script>
+</body>
+</html>

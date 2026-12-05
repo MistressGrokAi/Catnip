@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kleines Benachrichtigungs-Icon (einfarbig): Katzenkopf -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="512" android:viewportHeight="512">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M136,196 L150,92 L222,150 Q256,142 290,150 L362,92 L376,196 Q400,236 392,280 Q380,372 256,392 Q132,372 120,280 Q112,236 136,196 Z M188,262 a20,26 0 1,0 40,0 a20,26 0 1,0 -40,0 Z M284,262 a20,26 0 1,0 40,0 a20,26 0 1,0 -40,0 Z M244,300 L268,300 L256,314 Z"
+        android:fillType="evenOdd"/>
+</vector>

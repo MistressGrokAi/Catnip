@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="theme-color" content="#7c5cbf" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Catnip" />
+  <title>Catnip</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <link rel="stylesheet" href="/styles.css?v=1" />
+</head>
+<body>
+  <!-- Anmeldung -->
+  <div id="login" class="login" hidden>
+    <div class="login-card">
+      <img src="/icon.svg" alt="" class="login-logo" />
+      <h1>Catnip</h1>
+      <p class="muted">Euer gemeinsamer Chat und Kalender.</p>
+      <form id="login-form" autocomplete="off">
+        <label for="login-code">Dein Zugangscode</label>
+        <input id="login-code" type="text" inputmode="text" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="z. B. katze-…" required />
+        <button type="submit" class="primary">Anmelden</button>
+        <p id="login-error" class="error" hidden></p>
+      </form>
+    </div>
+  </div>
+
+  <div id="app" class="app" hidden>
+    <div id="update-banner" class="banner" hidden>
+      <span>✨ Neue Version verfügbar</span>
+      <button id="update-btn" class="small">Jetzt aktualisieren</button>
+    </div>
+
+    <main>
+      <!-- Chat -->
+      <section id="view-chat" class="view">
+        <header class="chat-head">
+          <div class="peer">
+            <span class="avatar" id="peer-avatar">🐱</span>
+            <div>
+              <div class="peer-name" id="peer-name">…</div>
+              <div class="peer-status muted" id="peer-status"></div>
+            </div>
+          </div>
+          <button id="nudge-btn" class="icon-btn" title="Anstupsen" aria-label="Anstupsen">🐾</button>
+        </header>
+        <div id="messages" class="messages" aria-live="polite">
+          <button id="older-btn" class="ghost small older" hidden>Ältere Nachrichten laden</button>
+          <div id="msg-list"></div>
+          <div id="empty-chat" class="empty" hidden>Noch keine Nachrichten. Sag Hallo! 👋</div>
+        </div>
+        <div class="composer">
+          <div id="reply-bar" class="reply-bar" hidden>
+            <div class="reply-bar-text"><b id="reply-bar-title">Antwort</b><span id="reply-bar-body"></span></div>
+            <button id="reply-cancel" class="icon-btn" aria-label="Abbrechen">✕</button>
+          </div>
+          <div class="composer-row">
+            <label class="icon-btn attach" title="Bild senden" aria-label="Bild senden">📷
+              <input id="file-input" type="file" accept="image/*" hidden />
+            </label>
+            <textarea id="msg-input" rows="1" placeholder="Nachricht…" maxlength="5000"></textarea>
+            <button id="send-btn" class="send-btn" aria-label="Senden">➤</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Kalender -->
+      <section id="view-cal" class="view" hidden>
+        <header class="cal-head">
+          <button id="cal-prev" class="icon-btn" aria-label="Vorheriger Monat">‹</button>
+          <button id="cal-title" class="cal-title">…</button>
+          <button id="cal-next" class="icon-btn" aria-label="Nächster Monat">›</button>
+          <div class="seg">
+            <button id="cal-mode-month" class="seg-btn active">Monat</button>
+            <button id="cal-mode-list" class="seg-btn">Liste</button>
+          </div>
+        </header>
+        <div id="cal-month">
+          <div class="cal-grid cal-weekdays"><span>Mo</span><span>Di</span><span>Mi</span><span>Do</span><span>Fr</span><span>Sa</span><span>So</span></div>
+          <div id="cal-grid" class="cal-grid"></div>
+          <h3 id="day-title" class="day-title"></h3>
+          <div id="day-list" class="ev-list"></div>
+        </div>
+        <div id="cal-list" class="ev-list" hidden></div>
+        <button id="add-event" class="fab" aria-label="Termin hinzufügen">＋</button>
+      </section>
+
+      <!-- Mehr -->
+      <section id="view-more" class="view" hidden>
+        <div class="more">
+          <div class="card">
+            <h2>Profil</h2>
+            <div class="profile-row">
+              <span class="avatar big" id="me-avatar">🐱</span>
+              <div>
+                <div class="peer-name" id="me-name"></div>
+                <button id="edit-profile" class="ghost small">Bearbeiten</button>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <h2>Benachrichtigungen</h2>
+            <p id="push-state" class="muted">…</p>
+            <div class="btn-row">
+              <button id="push-enable" class="primary small">Aktivieren</button>
+              <button id="push-test" class="ghost small">Test-Nachricht an mich</button>
+            </div>
+          </div>
+          <div class="card">
+            <h2>App</h2>
+            <p id="version-state" class="muted">…</p>
+            <div class="btn-row">
+              <button id="check-update" class="ghost small">Nach Update suchen</button>
+            </div>
+          </div>
+          <div class="card">
+            <h2>Anmeldung</h2>
+            <p class="muted">Abmelden, z. B. um einen neuen Zugangscode einzugeben.</p>
+            <button id="logout" class="danger small">Abmelden</button>
+          </div>
+          <p class="muted center small-text">Catnip 🐾</p>
+        </div>
+      </section>
+    </main>
+
+    <nav class="tabs">
+      <button class="tab active" data-tab="chat"><span class="tab-ico">💬</span><span>Chat</span><span id="unread-badge" class="badge" hidden>0</span></button>
+      <button class="tab" data-tab="cal"><span class="tab-ico">📅</span><span>Kalender</span></button>
+      <button class="tab" data-tab="more"><span class="tab-ico">⚙️</span><span>Mehr</span></button>
+    </nav>
+  </div>
+
+  <!-- Unteres Blatt (Formulare, Aktionen) -->
+  <div id="sheet-backdrop" class="backdrop" hidden></div>
+  <div id="sheet" class="sheet" hidden role="dialog" aria-modal="true"></div>
+  <div id="viewer" class="viewer" hidden><img id="viewer-img" alt="" /></div>
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="/app.js?v=1"></script>
+</body>
+</html>

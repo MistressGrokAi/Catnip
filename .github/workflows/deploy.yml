@@ -1,0 +1,36 @@
+name: Server deployen
+
+# Optional: Deploy der Oberfläche/API (Cloudflare Pages) und des Erinnerungs-Crons bei jedem Push.
+# Braucht das Secret CLOUDFLARE_API_TOKEN (Rechte: Pages bearbeiten, Workers-Skripte bearbeiten, D1, KV)
+# und CLOUDFLARE_ACCOUNT_ID. Ohne diese Secrets wird nichts gemacht.
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: ["main"]
+    paths: ["public/**", "src/**", "functions/**", "cron/**", "wrangler.toml", ".github/workflows/deploy.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+      - name: Prüfen
+        run: node scripts/check.mjs && node --test test/*.test.js
+      - name: Deployen
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo "::notice::Kein CLOUDFLARE_API_TOKEN – Deploy übersprungen"; exit 0; fi
+          npm ci
+          npx wrangler d1 execute catnip-db --remote --file=schema.sql
+          npx wrangler pages deploy --branch main --commit-dirty=true
+          cd cron && npx wrangler deploy
