@@ -45,25 +45,32 @@ jobs:
       - name: Android-Projekt erzeugen
         run: npx cap add android
 
-      # Fester Signaturschlüssel, sonst lässt Android keine Updates zu ("Pakete stehen in Konflikt").
-      - name: Signaturschlüssel einrichten
+      # Fester Signaturschlüssel (sonst lässt Android keine Updates zu) und Firebase-Konfiguration.
+      # Quelle: GitHub-Secrets, oder – wenn die fehlen – geschützt vom eigenen Server (nur mit APK_HOOK_SECRET).
+      - name: Signaturschlüssel und Firebase-Konfiguration
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-        run: |
-          if [ -z "$ANDROID_KEYSTORE_B64" ]; then echo "::warning::ANDROID_KEYSTORE_B64 fehlt"; exit 0; fi
-          echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/catnip.keystore"
-          echo "CATNIP_KEYSTORE=$RUNNER_TEMP/catnip.keystore" >> "$GITHUB_ENV"
-          if [ -n "$ANDROID_KEYSTORE_PASSWORD" ]; then echo "CATNIP_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"; fi
-
-      # Firebase-Konfiguration: entweder als Datei im Repo oder als Secret GOOGLE_SERVICES_JSON
-      - name: Firebase-Konfiguration
-        env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          APK_HOOK_SECRET: ${{ secrets.APK_HOOK_SECRET }}
         run: |
-          if [ ! -f google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > google-services.json
-          fi
+          if [ -n "$APK_HOOK_SECRET" ]; then
+            curl -fsS "$CATNIP_URL/api/build/config" -H "x-apk-hook: $APK_HOOK_SECRET" -o "$RUNNER_TEMP/cfg.json" || echo '{}' > "$RUNNER_TEMP/cfg.json"
+          else echo '{}' > "$RUNNER_TEMP/cfg.json"; fi
+          get() { node -e 'const c=JSON.parse(require("fs").readFileSync(process.argv[1]));const v=c[process.argv[2]];if(v)process.stdout.write(typeof v==="string"?v:JSON.stringify(v))' "$RUNNER_TEMP/cfg.json" "$1"; }
+          [ -z "$ANDROID_KEYSTORE_B64" ] && ANDROID_KEYSTORE_B64="$(get keystore_b64)"
+          [ -z "$ANDROID_KEYSTORE_PASSWORD" ] && ANDROID_KEYSTORE_PASSWORD="$(get keystore_password)"
+          [ -z "$GOOGLE_SERVICES_JSON" ] && GOOGLE_SERVICES_JSON="$(get google_services_json)"
+          rm -f "$RUNNER_TEMP/cfg.json"
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/catnip.keystore"
+            echo "CATNIP_KEYSTORE=$RUNNER_TEMP/catnip.keystore" >> "$GITHUB_ENV"
+            if [ -n "$ANDROID_KEYSTORE_PASSWORD" ]; then
+              echo "::add-mask::$ANDROID_KEYSTORE_PASSWORD"
+              echo "CATNIP_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            fi
+          else echo "::warning::Kein Signaturschlüssel – Updates aus der App klappen mit diesem Build nicht"; fi
+          if [ ! -f google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then printf '%s' "$GOOGLE_SERVICES_JSON" > google-services.json; fi
           if [ -f google-services.json ]; then node scripts/check.mjs; fi
 
       - name: Server-Adresse eintragen

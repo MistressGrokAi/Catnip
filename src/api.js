@@ -104,6 +104,7 @@ async function route(request, env, ctx) {
     if (path === "/api/health") return json({ ok: true, now: nowIso() });
     if (path === "/api/app-update" && method === "GET") return json(await latestApk(env));
     if (path === "/api/app-update/upload" && method === "POST") return uploadApk(request, env, url);
+    if (path === "/api/build/config" && method === "GET") return buildConfig(request, env);
 
     const me = await authUser(request, url, env);
     if (!me) return err(401, "unauthorized");
@@ -604,4 +605,13 @@ async function downloadApk(env) {
       "cache-control": "no-store",
     },
   });
+}
+
+// Build-Konfiguration für GitHub Actions (Signaturschlüssel, Firebase-Datei), geschützt mit APK_HOOK_SECRET.
+// So braucht GitHub nur ein einziges Secret. Inhalt liegt in KV unter "build:config".
+async function buildConfig(request, env) {
+  if (!env.APK_HOOK_SECRET) return err(503, "APK_HOOK_SECRET fehlt");
+  if (!safeEqual(request.headers.get("x-apk-hook"), env.APK_HOOK_SECRET)) return err(401, "unauthorized");
+  const cfg = await env.FILES.get("build:config", "json");
+  return json(cfg || {});
 }
