@@ -55,7 +55,8 @@ async function getAccessToken(env) {
 
 /**
  * Schickt eine sichtbare Benachrichtigung an ein Gerät.
- * payload: { title, body, channel: 'messages'|'events', tag, data: {..strings..} }
+ * payload: { title, body, channel: 'messages'|'events'|'care'|'miau', tag, sound?, data: {..strings..} }
+ *          oder { dataOnly: true, priority?, ttl?, data } für stille Datennachrichten
  * @returns {Promise<{status:number, gone:boolean, detail:string}>}
  */
 export async function sendFcm(env, token, payload) {
@@ -64,24 +65,30 @@ export async function sendFcm(env, token, payload) {
   const access = await getAccessToken(env);
   const data = {};
   for (const [k, v] of Object.entries(payload.data || {})) data[k] = String(v);
-  const message = {
-    message: {
-      token,
-      notification: { title: payload.title || "Catnip", body: payload.body || "" },
-      data,
-      android: {
-        priority: "HIGH",
-        ttl: "86400s",
-        notification: {
-          channel_id: payload.channel || "messages",
-          icon: "ic_stat_icon",
-          color: "#7c5cbf",
-          tag: payload.tag || undefined,
-          default_sound: true,
+  let message;
+  if (payload.dataOnly) {
+    // Stille Datennachricht (z. B. Statusleiste): die App entscheidet selbst, was sie anzeigt
+    message = { message: { token, data, android: { priority: payload.priority || "HIGH", ttl: payload.ttl || "3600s" } } };
+  } else {
+    message = {
+      message: {
+        token,
+        notification: { title: payload.title || "Catnip", body: payload.body || "" },
+        data,
+        android: {
+          priority: "HIGH",
+          ttl: payload.ttl || "86400s",
+          notification: {
+            channel_id: payload.channel || "messages",
+            icon: "ic_stat_icon",
+            color: "#7c5cbf",
+            tag: payload.tag || undefined,
+            ...(payload.sound ? { sound: payload.sound } : { default_sound: true }),
+          },
         },
       },
-    },
-  };
+    };
+  }
   const res = await fetch("https://fcm.googleapis.com/v1/projects/" + sa.project_id + "/messages:send", {
     method: "POST",
     headers: { Authorization: "Bearer " + access, "content-type": "application/json" },

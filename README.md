@@ -1,8 +1,13 @@
 # Catnip 🐾
 
-Private App für zwei Personen: **Chat** (Text, Fotos, Antworten, Gelesen-Häkchen, Anstupsen),
-**gemeinsamer Kalender** (Monat/Liste, ganztägig, Wiederholungen, Erinnerungen), **Push-Benachrichtigungen**
-und **Updates direkt aus der App**.
+Private App für zwei Personen, nur im dunklen Design. Startseite ist der **Kalender** (Tag heute; Umschalter
+Tag/Woche/Monat/Liste immer sichtbar) mit **Katzen-Pflege**: Futter, Katzenklo, Augen … mit einem Tipp abhaken
+(nimmt die aktuelle Uhrzeit), Einträge nachträglich mit Uhrzeit/Notiz bearbeiten, „+Feline“ pro Eintrag,
+Regeln (täglich, wöchentlich, alle 2 Wochen, monatlich, alle n Tage), **Ampel** (Futter: 6 h gelb, 8 h rot,
+10 h schwarz; Ruhezeit 22–10 Uhr meldet nichts – auch nicht nachträglich), Katzenklo-Zustand, Katzen-Status
+(„im Zimmer“, „im Flur“ …), **Miau**-Benachrichtigung mit eigenem Ton, **Statusleiste** wie bei Wetter-Apps
+(Android), Termine wie Impfungen unter „Demnächst“. Dazu **Chat** (Text, Fotos, Antworten, Gelesen-Häkchen),
+**Push-Benachrichtigungen** und **Updates direkt aus der App**.
 
 ## Aufbau
 
@@ -12,7 +17,7 @@ Handy (Android-APK, Capacitor) ──HTTPS──> Cloudflare Pages  https://catn
                                              ├─ src/api.js         REST-API (mit public/ zu dist/_worker.js gebündelt)
                                              ├─ D1  catnip-db      Nutzer, Nachrichten, Termine, Geräte
                                              └─ KV  catnip-files   Fotos, aktuelle APK
-Cloudflare Worker catnip-cron (ohne öffentliche Adresse) – jede Minute: Termin-Erinnerungen
+Cloudflare Worker catnip-cron (ohne öffentliche Adresse) – jede Minute: Termin-Erinnerungen, Pflege-Ampel, Statusleiste
 GitHub Actions: baut die APK, prüft sie, lädt sie auf den Server → in der App erscheint „Update verfügbar“
 ```
 
@@ -24,12 +29,15 @@ Kontoname nirgends vorkommt – sonst schlägt der Build fehl.
 | Ordner/Datei | Inhalt |
 |---|---|
 | `src/api.js` | gesamte API + Erinnerungen (`runReminders`) |
+| `src/care.js` | Pflege: Katzen, Aufgaben, Einträge, Ampel-Meldungen (`runCare`), Statusleiste, Miau |
+| `public/care.js` | Rechenregeln (fällig, Ampel, Ruhezeit, Katzenklo) – gemeinsam für Server und App |
+| `migrations/` | Datenbank-Änderungen für bestehende Installationen (`wrangler d1 execute catnip-db --remote --file …`) |
 | `src/time.js` | Zeitzone Europe/Berlin, Wiederholungen, Erinnerungszeitpunkte |
 | `src/fcm.js`, `src/webpush.js`, `src/push.js` | Push über Firebase (Android) und Web Push (iPhone/Browser) |
 | `scripts/build-pages.mjs`, `scripts/deploy-pages.sh` | bündelt API + Oberfläche zu `dist/_worker.js` und deployt nach Pages |
 | `cron/` | Cron-Worker (`wrangler.toml`, `index.js`) |
 | `public/` | Oberfläche, Service Worker, Icons, `install.html` (Download-Seite) |
-| `scripts/patch-android.mjs`, `scripts/native/` | Anpassungen am Android-Projekt, natives Plugin `CatnipNative` (Version, Update) |
+| `scripts/patch-android.mjs`, `scripts/native/` | Anpassungen am Android-Projekt, natives Plugin `CatnipNative` (Version, Update, Statusleiste), `CatnipMessagingService` (stille Status-Nachrichten), `StatusNotifier`, Miau-Ton `raw/miau.ogg` |
 | `schema.sql` | Datenbank (kann gefahrlos erneut ausgeführt werden) |
 
 ## Secrets

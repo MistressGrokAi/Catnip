@@ -1,11 +1,15 @@
-// Catnip – Server (REST-API). Läuft als Cloudflare-Pages-Function (functions/api/[[path]].js);
-// die Erinnerungen (runReminders) ruft der Cron-Worker in cron/ jede Minute auf.
+// Catnip – Server (REST-API). Läuft auf Cloudflare Pages (dist/_worker.js);
+// Erinnerungen (runReminders) und Pflege-Ampel (runCare) ruft der Cron-Worker in cron/ jede Minute auf.
 
 import { notifyUsers, webPushConfigured } from "./push.js";
 import { fcmConfigured } from "./fcm.js";
 import {
   parseLocal, localDay, localDateTime, occurrencesBetween, nextReminder, humanWhen, RECURRENCES,
 } from "./time.js";
+import {
+  getCare, addLog, editLog, deleteLog, removeLastLog, weekCare, saveTask, deleteTask, renameTask, quickTask,
+  saveCat, deleteCat, sendMiau, pushStatus, currentStatus, careTasks,
+} from "./care.js";
 
 const LIMITS = { title: 200, notes: 2000, body: 5000, name: 40, image: 10 * 1024 * 1024, apk: 24 * 1024 * 1024 };
 const REMIND_OPTIONS = [0, 10, 30, 60, 120, 1440, 2880, 10080];
@@ -138,14 +142,36 @@ async function route(request, env, ctx) {
     if (m && (method === "PATCH" || method === "PUT")) return saveEvent(request, env, me, m[1], bg);
     if (m && method === "DELETE") return deleteEvent(env, me, m[1], bg);
 
-    // --- Wochenplaner ---
+    // --- Pflege (Futter, Katzenklo, Katzen) ---
+    const statusLater = () => bg(pushStatus(env, true).catch(() => {}));
+    if (path === "/api/care" && method === "GET") return json(await getCare(env, url));
+    if (path === "/api/status" && method === "GET") return json(await currentStatus(env));
+    if (path === "/api/care/logs" && method === "POST") return json(await addLog(request, env, me, statusLater), 201);
+    m = path.match(/^\/api\/care\/logs\/([a-z0-9]{8,40})$/);
+    if (m && method === "PATCH") return json(await editLog(request, env, m[1], statusLater));
+    if (m && method === "DELETE") return json(await deleteLog(env, m[1], statusLater));
+    if (path === "/api/care/tasks" && method === "GET") return json({ tasks: await careTasks(env) });
+    if (path === "/api/care/tasks" && method === "POST") { const r = await saveTask(request, env, null); statusLater(); return json(r, 201); }
+    m = path.match(/^\/api\/care\/tasks\/([a-z0-9]{8,40})$/);
+    if (m && method === "PATCH") { const r = await saveTask(request, env, m[1]); statusLater(); return json(r); }
+    if (m && method === "DELETE") { const r = await deleteTask(env, m[1]); statusLater(); return json(r); }
+    if (path === "/api/cats" && method === "POST") return json(await saveCat(request, env, me, null, statusLater), 201);
+    m = path.match(/^\/api\/cats\/([a-z0-9]{8,40})$/);
+    if (m && method === "PATCH") return json(await saveCat(request, env, me, m[1], statusLater));
+    if (m && method === "DELETE") return json(await deleteCat(env, m[1], statusLater));
+
+    // --- Wochenplaner (Strichlisten = Pflege-Einträge) ---
     if (path === "/api/week" && method === "GET") return getWeek(env, url);
-    if (path === "/api/tracker/items" && method === "POST") return addTrackerItem(request, env);
+    if (path === "/api/tracker/items" && method === "POST") { const b = await readJson(request); return json(await quickTask(env, b.name), 201); }
     m = path.match(/^\/api\/tracker\/items\/([a-z0-9]{8,40})$/);
-    if (m && method === "PATCH") return editTrackerItem(request, env, m[1]);
-    if (m && method === "DELETE") return deleteTrackerItem(env, m[1]);
-    if (path === "/api/tracker/marks" && method === "POST") return addMark(request, env, me);
-    if (path === "/api/tracker/marks" && method === "DELETE") return removeMark(request, env);
+    if (m && method === "PATCH") { const b = await readJson(request); return json(await renameTask(env, m[1], b.name)); }
+    if (m && method === "DELETE") { const r = await deleteTask(env, m[1]); statusLater(); return json(r); }
+    if (path === "/api/tracker/marks" && method === "POST") {
+      const b = await readJson(request);
+      const fake = { json: async () => ({ task_id: b.item_id, day: b.day }) };
+      return json(await addLog(fake, env, me, statusLater), 201);
+    }
+    if (path === "/api/tracker/marks" && method === "DELETE") { const b = await readJson(request); return json(await removeLastLog(env, b.item_id, b.day, statusLater)); }
     if (path === "/api/week/items" && method === "POST") return addWeekItem(request, env, me);
     m = path.match(/^\/api\/week\/items\/([a-z0-9]{8,40})$/);
     if (m && method === "PATCH") return editWeekItem(request, env, m[1]);
@@ -155,9 +181,13 @@ async function route(request, env, ctx) {
     if (path === "/api/push/fcm-token" && method === "POST") return registerFcm(request, env, me);
     if (path === "/api/push/webpush" && method === "POST") return registerWebPush(request, env, me);
     if (path === "/api/push/webpush" && method === "DELETE") return unregisterWebPush(request, env, me);
-    if (path === "/api/push/status" && method === "GET") return pushStatus(env, me);
+    if (path === "/api/push/status" && method === "GET") return pushInfo(env, me);
     if (path === "/api/push/test" && method === "POST") {
       const r = await notifyUsers(env, [me.id], { title: "🐾 Test", body: "Benachrichtigungen funktionieren!", channel: "messages", tag: "test", data: { type: "test" } });
+      return json({ ok: r.sent > 0, ...r });
+    }
+    if (path === "/api/push/miau" && method === "POST") {
+      const r = await sendMiau(env, me, await otherUserIds(env, me.id));
       return json({ ok: r.sent > 0, ...r });
     }
     if (path === "/api/push/nudge" && method === "POST") {
@@ -547,9 +577,10 @@ async function registerFcm(request, env, me) {
   const b = await readJson(request);
   const token = String(b.token || "").trim();
   if (token.length < 20 || token.length > 4096) return err(400, "Token ungültig");
-  await env.DB.prepare("INSERT INTO fcm_tokens (token,user_id,platform,updated_at) VALUES (?,?,?,?) ON CONFLICT(token) DO UPDATE SET user_id=excluded.user_id, platform=excluded.platform, updated_at=excluded.updated_at")
-    .bind(token, me.id, clip(b.platform || "android", 20), nowIso()).run();
-  return json({ ok: true });
+  const status = b.status === false ? 0 : 1;
+  await env.DB.prepare("INSERT INTO fcm_tokens (token,user_id,platform,status,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(token) DO UPDATE SET user_id=excluded.user_id, platform=excluded.platform, status=excluded.status, updated_at=excluded.updated_at")
+    .bind(token, me.id, clip(b.platform || "android", 20), status, nowIso()).run();
+  return json({ ok: true, status: await currentStatus(env) });
 }
 
 async function registerWebPush(request, env, me) {
@@ -570,7 +601,7 @@ async function unregisterWebPush(request, env, me) {
   return json({ ok: true });
 }
 
-async function pushStatus(env, me) {
+async function pushInfo(env, me) {
   const f = await env.DB.prepare("SELECT COUNT(*) AS n FROM fcm_tokens WHERE user_id=?").bind(me.id).first();
   const w = await env.DB.prepare("SELECT COUNT(*) AS n FROM webpush_subs WHERE user_id=?").bind(me.id).first();
   return json({
@@ -632,7 +663,6 @@ async function buildConfig(request, env) {
 // ---------- Wochenplaner ----------
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const WEEK_KINDS = ["goal", "task", "call"];
-const DEFAULT_TRACKERS = ["Augen", "Pilz", "Futter"];
 
 function addDaysKey(k, n) {
   const d = new Date(k + "T00:00:00Z");
@@ -644,80 +674,15 @@ function mondayOf(k) {
   return addDaysKey(k, -((d.getUTCDay() + 6) % 7));
 }
 
-async function trackerItems(env) {
-  let rows = (await env.DB.prepare("SELECT id, name, sort FROM tracker_items WHERE active=1 ORDER BY sort, created_at").all()).results || [];
-  if (!rows.length) {
-    const any = await env.DB.prepare("SELECT COUNT(*) AS n FROM tracker_items").first();
-    if (!any || !any.n) {
-      const t = nowIso();
-      await env.DB.batch(DEFAULT_TRACKERS.map((name, i) =>
-        env.DB.prepare("INSERT INTO tracker_items (id,name,sort,active,created_at) VALUES (?,?,?,1,?)").bind(newId() + i, name, i, t)));
-      rows = (await env.DB.prepare("SELECT id, name, sort FROM tracker_items WHERE active=1 ORDER BY sort, created_at").all()).results || [];
-    }
-  }
-  return rows;
-}
-
 async function getWeek(env, url) {
   const q = url.searchParams.get("start") || localDay(Date.now());
   if (!DAY_RE.test(q)) return err(400, "start ungültig");
   const start = mondayOf(q), end = addDaysKey(start, 6);
-  const [items, marks, notes] = await Promise.all([
-    trackerItems(env),
-    env.DB.prepare("SELECT id, item_id, day, user_id, created_at FROM tracker_marks WHERE day BETWEEN ? AND ? ORDER BY created_at").bind(start, end).all(),
+  const [care, notes] = await Promise.all([
+    weekCare(env, start, end),
     env.DB.prepare("SELECT id, kind, text, done, created_by, created_at FROM week_items WHERE week=? ORDER BY created_at").bind(start).all(),
   ]);
-  return json({ start, end, items, marks: marks.results || [], notes: (notes.results || []).map((n) => ({ ...n, done: !!n.done })) });
-}
-
-async function addTrackerItem(request, env) {
-  const b = await readJson(request);
-  const name = clip(String(b.name || "").trim(), 30);
-  if (!name) return err(400, "Name fehlt");
-  const max = await env.DB.prepare("SELECT COALESCE(MAX(sort),0) AS s FROM tracker_items").first();
-  const id = newId();
-  await env.DB.prepare("INSERT INTO tracker_items (id,name,sort,active,created_at) VALUES (?,?,?,1,?)").bind(id, name, (max.s || 0) + 1, nowIso()).run();
-  await bumpEvents(env);
-  return json({ item: { id, name } }, 201);
-}
-
-async function editTrackerItem(request, env, id) {
-  const b = await readJson(request);
-  const name = clip(String(b.name || "").trim(), 30);
-  if (!name) return err(400, "Name fehlt");
-  await env.DB.prepare("UPDATE tracker_items SET name=? WHERE id=?").bind(name, id).run();
-  await bumpEvents(env);
-  return json({ ok: true });
-}
-
-async function deleteTrackerItem(env, id) {
-  // Nur ausblenden – alte Striche bleiben in der Datenbank
-  await env.DB.prepare("UPDATE tracker_items SET active=0 WHERE id=?").bind(id).run();
-  await bumpEvents(env);
-  return json({ ok: true });
-}
-
-async function addMark(request, env, me) {
-  const b = await readJson(request);
-  const day = String(b.day || ""), item = String(b.item_id || "");
-  if (!DAY_RE.test(day) || !/^[a-z0-9]{8,40}$/.test(item)) return err(400, "Angaben fehlen");
-  const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM tracker_marks WHERE day=? AND item_id=?").bind(day, item).first();
-  if (n && n.n >= 30) return err(400, "Genug Striche für heute 🙂");
-  const id = newId();
-  await env.DB.prepare("INSERT INTO tracker_marks (id,item_id,day,user_id,created_at) VALUES (?,?,?,?,?)").bind(id, item, day, me.id, nowIso()).run();
-  await bumpEvents(env);
-  return json({ mark: { id, item_id: item, day, user_id: me.id } }, 201);
-}
-
-async function removeMark(request, env) {
-  const b = await readJson(request);
-  const day = String(b.day || ""), item = String(b.item_id || "");
-  if (!DAY_RE.test(day)) return err(400, "Tag fehlt");
-  const last = await env.DB.prepare("SELECT id FROM tracker_marks WHERE day=? AND item_id=? ORDER BY created_at DESC LIMIT 1").bind(day, item).first();
-  if (!last) return json({ ok: true, removed: 0 });
-  await env.DB.prepare("DELETE FROM tracker_marks WHERE id=?").bind(last.id).run();
-  await bumpEvents(env);
-  return json({ ok: true, removed: 1 });
+  return json({ start, end, items: care.items, marks: care.marks, notes: (notes.results || []).map((n) => ({ ...n, done: !!n.done })) });
 }
 
 async function addWeekItem(request, env, me) {

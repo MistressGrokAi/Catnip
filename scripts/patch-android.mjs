@@ -55,11 +55,11 @@ if (!read(MANIFEST).includes(".fileprovider")) {
   log("FileProvider eingetragen");
 }
 
-// 4) Eigene Java-Klasse + Registrierung in MainActivity
-fs.copyFileSync("scripts/native/CatnipNative.java", PKG_DIR + "/CatnipNative.java");
+// 4) Eigene Java-Klassen + Registrierung in MainActivity
+for (const f of ["CatnipNative", "StatusNotifier", "CatnipMessagingService"]) fs.copyFileSync("scripts/native/" + f + ".java", PKG_DIR + "/" + f + ".java");
 const MAIN = PKG_DIR + "/MainActivity.java";
 let main = read(MAIN);
-if (!main.includes("registerPlugin(CatnipNative.class)")) {
+if (!main.includes("StatusNotifier.ensureChannels")) {
   main = `package de.catnip.app;
 
 import android.os.Bundle;
@@ -70,12 +70,41 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(CatnipNative.class);
         super.onCreate(savedInstanceState);
+        try { StatusNotifier.ensureChannels(this); StatusNotifier.show(this); } catch (Exception ignored) {}
     }
 }
 `;
   write(MAIN, main);
-  log("MainActivity: CatnipNative registriert");
+  log("MainActivity: CatnipNative registriert, Kanäle + Statusleiste");
 }
+
+// 4b) Eigener FCM-Dienst statt des Plugin-Dienstes (stille Status-Nachrichten -> Statusleiste)
+{
+  let mx = read(MANIFEST);
+  if (!mx.includes(".CatnipMessagingService")) {
+    if (!mx.includes("xmlns:tools=")) mx = mx.replace("<manifest ", '<manifest xmlns:tools="http://schemas.android.com/tools" ');
+    mx = mx.replace(/<\/application>/, `    <service android:name="com.capacitorjs.plugins.pushnotifications.MessagingService" tools:node="remove" />
+        <service android:name=".CatnipMessagingService" android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+    </application>`);
+    write(MANIFEST, mx);
+    log("Manifest: CatnipMessagingService");
+  }
+  let ag = read(APP_GRADLE);
+  if (!ag.includes("com.google.firebase:firebase-messaging")) {
+    ag = ag.replace(/dependencies\s*\{/, 'dependencies {\n    implementation "com.google.firebase:firebase-messaging:23.3.1"');
+    write(APP_GRADLE, ag);
+    log("build.gradle: firebase-messaging");
+  }
+}
+
+// 4c) Miau-Ton
+fs.mkdirSync(RES + "/raw", { recursive: true });
+fs.copyFileSync("scripts/native/raw/miau.ogg", RES + "/raw/miau.ogg");
+log("res/raw/miau.ogg");
 
 // 5) Icons (adaptiv, Vektor) + Benachrichtigungs-Icon + Farbe
 for (const f of ["ic_launcher_foreground", "ic_launcher_background", "ic_stat_icon"]) {

@@ -15,11 +15,14 @@
     since: null,
     reads: {},
     eventsRev: null,
-    tab: "chat",
+    tab: "cal",
     replyTo: null,
     editId: null,
     moreOlder: true,
-    cal: { y: 0, m: 0, sel: null, mode: localStorage.getItem("catnip_calmode") || "week", events: [], list: [], week: null, wk: null, wkEvents: [] },
+    cal: { y: 0, m: 0, sel: null, day: null, mode: "day", events: [], list: [], week: null, wk: null, wkEvents: [], dayEvents: [], upcoming: [] },
+    care: null,
+    careWorst: 0,
+    statusOn: localStorage.getItem("catnip_status") !== "0",
     push: { fcm: false, webpush: false, vapid: null },
     syncing: false,
     timer: null,
@@ -108,10 +111,10 @@
     $("login").hidden = true;
     $("app").hidden = false;
     const t = todayKey();
-    S.cal.y = Number(t.slice(0, 4)); S.cal.m = Number(t.slice(5, 7)); S.cal.sel = t; S.cal.week = mondayOf(t);
+    S.cal.y = Number(t.slice(0, 4)); S.cal.m = Number(t.slice(5, 7)); S.cal.sel = t; S.cal.week = mondayOf(t); S.cal.day = t;
     restoreDraft();
     const params = new URLSearchParams(location.search);
-    showTab(params.get("tab") || localStorage.getItem("catnip_tab") || "chat");
+    showTab(params.get("tab") || "cal");
     if (params.get("day")) openDay(params.get("day"));
     if (params.has("tab") || params.has("day")) history.replaceState(null, "", "/");
     await syncNow(true);
@@ -131,7 +134,7 @@
 
   // ---------- Reiter ----------
   function showTab(tab) {
-    if (!["chat", "cal", "more"].includes(tab)) tab = "chat";
+    if (!["chat", "cal", "more"].includes(tab)) tab = "cal";
     S.tab = tab;
     localStorage.setItem("catnip_tab", tab);
     $("view-chat").hidden = tab !== "chat";
@@ -140,7 +143,8 @@
     document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
     if (tab === "chat") { scrollToBottom(); markRead(); }
     if (tab === "cal") loadCalendar();
-    if (tab === "more") { refreshPushState(); renderVersion(); }
+    if (tab === "more") { refreshPushState(); renderVersion(); renderStatusCard(); }
+    $("care-badge").hidden = !(S.careWorst >= 2 && tab !== "cal");
     schedule();
   }
   document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
@@ -446,12 +450,6 @@
     });
   }
 
-  $("nudge-btn").addEventListener("click", async () => {
-    try {
-      const r = await api("/api/push/nudge", { method: "POST" });
-      toast(r.ok ? "Angestupst 🐾" : "Angestupst – aber ihr Handy ist noch nicht für Benachrichtigungen eingerichtet");
-    } catch (e) { toast(e.message); }
-  });
 
   // ---------- Kalender ----------
   function monthRange() {
@@ -463,7 +461,9 @@
   async function loadCalendar() {
     renderCalendar();
     try {
-      if (S.cal.mode === "week") {
+      if (S.cal.mode === "day") {
+        await loadDay();
+      } else if (S.cal.mode === "week") {
         const st = S.cal.week;
         const [wk, ev] = await Promise.all([api("/api/week?start=" + st), api("/api/events?from=" + st + "&to=" + addDays(st, 7))]);
         S.cal.wk = wk; S.cal.wkEvents = ev.events;
@@ -482,6 +482,8 @@
   function eventsOnDay(list, k) { return list.filter((e) => e.day <= k && e.end_day >= k && !(e.end_day === k && e.day !== k && !e.all_day && e.end_local.slice(11) === "00:00")); }
 
   function renderCalendar() {
+    $("cal-day").hidden = S.cal.mode !== "day";
+    $("cal-mode-day").classList.toggle("active", S.cal.mode === "day");
     $("cal-week").hidden = S.cal.mode !== "week";
     $("cal-month").hidden = S.cal.mode !== "month";
     $("cal-list").hidden = S.cal.mode !== "list";
@@ -489,6 +491,7 @@
     $("cal-mode-month").classList.toggle("active", S.cal.mode === "month");
     $("cal-mode-list").classList.toggle("active", S.cal.mode === "list");
     $("cal-prev").style.visibility = $("cal-next").style.visibility = S.cal.mode === "list" ? "hidden" : "visible";
+    if (S.cal.mode === "day") { renderDay(); return; }
     if (S.cal.mode === "week") { renderWeek(); return; }
     if (S.cal.mode === "list") {
       $("cal-title").textContent = "Demnächst";
@@ -528,7 +531,7 @@
   }
 
   const REMIND_LABEL = { 0: "zur Startzeit", 10: "10 Min vorher", 30: "30 Min vorher", 60: "1 Std vorher", 120: "2 Std vorher", 1440: "1 Tag vorher", 2880: "2 Tage vorher", 10080: "1 Woche vorher" };
-  const REC_LABEL = { daily: "täglich", weekly: "wöchentlich", monthly: "monatlich", yearly: "jährlich" };
+  const REC_LABEL = { daily: "täglich", weekly: "wöchentlich", biweekly: "alle 2 Wochen", monthly: "monatlich", yearly: "jährlich" };
 
   function whenText(e) {
     if (e.all_day) {
@@ -539,14 +542,14 @@
     if (e.end_local) s += " – " + (e.end_day !== e.day ? fmtLong.format(keyToUtcDate(e.end_day)) + " " : "") + e.end_local.slice(11);
     return s;
   }
-  function evHtml(e) {
+  function evHtml(e, showDay) {
     const color = e.for_user ? colorOf(e.for_user) : colorOf(e.created_by);
     const forWho = e.for_user ? "für " + user(e.for_user).name : "für beide";
     const extras = [forWho];
     if (e.recurrence) extras.push("🔁 " + REC_LABEL[e.recurrence]);
     if (e.remind_minutes != null) extras.push("⏰ " + (REMIND_LABEL[e.remind_minutes] || e.remind_minutes + " Min"));
     return '<button class="ev" data-ev="' + esc(e.event_id) + '" data-occ="' + esc(e.id) + '"><span class="bar" style="background:' + esc(color) + '"></span><span>' +
-      '<div class="when">' + esc(whenText(e)) + '</div><div class="t">' + esc(e.title) + "</div>" +
+      '<div class="when">' + esc((showDay ? dayLabel(e.day) + " · " : "") + whenText(e)) + '</div><div class="t">' + esc(e.title) + "</div>" +
       '<div class="who">' + esc(extras.join(" · ")) + "</div></span></button>";
   }
 
@@ -559,8 +562,8 @@
     else renderCalendar();
   });
   function openDay(k) {
-    S.cal.mode = "month"; S.cal.sel = k; S.cal.y = Number(k.slice(0, 4)); S.cal.m = Number(k.slice(5, 7));
-    showTab("cal");
+    S.cal.mode = "day"; S.cal.day = k; S.cal.sel = k; S.cal.y = Number(k.slice(0, 4)); S.cal.m = Number(k.slice(5, 7));
+    if (S.tab === "cal") loadCalendar(); else showTab("cal");
   }
   function shiftMonth(n) {
     let m = S.cal.m + n, y = S.cal.y;
@@ -571,14 +574,24 @@
     loadCalendar();
   }
   function shiftWeek(n) { S.cal.week = addDays(S.cal.week, 7 * n); S.cal.wk = null; loadCalendar(); }
-  $("cal-prev").addEventListener("click", () => (S.cal.mode === "week" ? shiftWeek(-1) : shiftMonth(-1)));
-  $("cal-next").addEventListener("click", () => (S.cal.mode === "week" ? shiftWeek(1) : shiftMonth(1)));
+  $("cal-prev").addEventListener("click", () => (S.cal.mode === "day" ? shiftDay(-1) : S.cal.mode === "week" ? shiftWeek(-1) : shiftMonth(-1)));
+  $("cal-next").addEventListener("click", () => (S.cal.mode === "day" ? shiftDay(1) : S.cal.mode === "week" ? shiftWeek(1) : shiftMonth(1)));
   $("cal-title").addEventListener("click", () => {
     const t = todayKey();
+    if (S.cal.mode === "day") { S.cal.day = t; loadCalendar(); return; }
     if (S.cal.mode === "week") { S.cal.week = mondayOf(t); loadCalendar(); return; }
-    openDay(t); loadCalendar();
+    S.cal.sel = t; S.cal.y = Number(t.slice(0, 4)); S.cal.m = Number(t.slice(5, 7)); loadCalendar();
   });
-  function setMode(m) { S.cal.mode = m; localStorage.setItem("catnip_calmode", m); loadCalendar(); }
+  function setMode(m) {
+    // Beim Wechsel den gerade gezeigten Tag mitnehmen
+    const k = S.cal.mode === "day" ? S.cal.day : S.cal.mode === "month" ? S.cal.sel : S.cal.mode === "week" ? (S.cal.week <= todayKey() && todayKey() <= addDays(S.cal.week, 6) ? todayKey() : S.cal.week) : todayKey();
+    S.cal.mode = m;
+    if (m === "day") S.cal.day = k;
+    if (m === "week") S.cal.week = mondayOf(k);
+    if (m === "month") { S.cal.sel = k; S.cal.y = Number(k.slice(0, 4)); S.cal.m = Number(k.slice(5, 7)); }
+    loadCalendar();
+  }
+  $("cal-mode-day").addEventListener("click", () => setMode("day"));
   $("cal-mode-week").addEventListener("click", () => setMode("week"));
   $("cal-mode-month").addEventListener("click", () => setMode("month"));
   $("cal-mode-list").addEventListener("click", () => setMode("list"));
@@ -596,7 +609,7 @@
   })();
 
   function findEvent(eventId) {
-    return S.cal.events.concat(S.cal.list, S.cal.wkEvents).find((e) => e.event_id === eventId);
+    return S.cal.events.concat(S.cal.list, S.cal.wkEvents, S.cal.dayEvents, S.cal.upcoming).find((e) => e.event_id === eventId);
   }
   document.addEventListener("click", (e) => {
     const b = e.target.closest(".ev[data-ev]");
@@ -608,7 +621,7 @@
 
   function eventForm(ev) {
     const isNew = !ev;
-    const day = S.cal.formDay || (S.cal.mode === "month" ? S.cal.sel : todayKey());
+    const day = S.cal.formDay || (S.cal.mode === "month" ? S.cal.sel : S.cal.mode === "day" ? S.cal.day : todayKey());
     S.cal.formDay = null;
     const start = ev ? ev.series_start_local : day + "T" + nextHalfHour();
     const end = ev ? ev.series_end_local : null;
@@ -622,6 +635,7 @@
       '<h3>' + (isNew ? "Neuer Termin" : "Termin") + "</h3>" +
       '<form class="form" id="ev-form">' +
       '<label>Titel<input type="text" name="title" maxlength="200" required placeholder="Was steht an?" /></label>' +
+      (isNew ? '<div class="pills" id="ev-quick">' + EV_QUICK.map((q) => '<button type="button" class="pill" data-q="' + esc(q) + '">' + esc(q) + "</button>").join("") + "</div>" : "") +
       '<label class="switch">Ganztägig <input type="checkbox" name="all_day" /></label>' +
       '<div class="row"><label>Datum<input type="date" name="date" required /></label><label class="t-only">Uhrzeit<input type="time" name="time" /></label></div>' +
       '<div class="row"><label>Ende (Datum)<input type="date" name="end_date" /></label><label class="t-only">Ende (Uhrzeit)<input type="time" name="end_time" /></label></div>' +
@@ -651,7 +665,14 @@
           syncAllDay();
         });
         syncAllDay();
-        if (isNew) setTimeout(() => f.title.focus(), 150);
+        const quick = root.querySelector("#ev-quick");
+        if (quick) quick.addEventListener("click", (e) => {
+          const b = e.target.closest("[data-q]");
+          if (!b) return;
+          f.title.value = b.dataset.q;
+          // Tierarzt-Termine: Erinnerung einen Tag vorher
+          if (!f.remind.value || Number(f.remind.value) < 1440) f.remind.value = "1440";
+        });
         f.addEventListener("submit", async (e) => {
           e.preventDefault();
           const ad = f.all_day.checked;
@@ -673,6 +694,7 @@
             toast(isNew ? "Termin angelegt ✓" : "Gespeichert ✓");
             if (S.cal.mode === "month") { S.cal.sel = body.start.slice(0, 10); S.cal.y = Number(S.cal.sel.slice(0, 4)); S.cal.m = Number(S.cal.sel.slice(5, 7)); }
             if (S.cal.mode === "week") S.cal.week = mondayOf(body.start.slice(0, 10));
+            if (S.cal.mode === "day" && isNew && body.start.slice(0, 10) < S.cal.day) S.cal.day = body.start.slice(0, 10);
             loadCalendar();
           } catch (err) { toast(err.message); }
         });
@@ -685,6 +707,7 @@
       }
     );
   }
+  const EV_QUICK = ["💉 Impfung", "🩺 Tierarzt", "💊 Wurmkur", "🐜 Flohschutz", "✂️ Krallen", "🛒 Futter kaufen"];
   function nextHalfHour() {
     const d = new Date(Date.now() + 30 * 60000);
     const p = fmtTime.format(d).split(":").map(Number);
@@ -692,6 +715,439 @@
     if (m === 0) h = (h + 1) % 24;
     return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0");
   }
+
+  // ---------- Tag (Startseite): Katzen, Pflege, Termine ----------
+  const CC = () => window.CatnipCare;
+  const LV_CLASS = ["lv0", "lv1", "lv2", "lv3"];
+  const LV_WORD = ["alles gut", "bald dran", "überfällig", "dringend"];
+  const CAT_STATUS = ["🛋️ im Zimmer", "🚪 im Flur", "😴 schläft", "🍽️ frisst", "🧶 spielt", "🙈 versteckt sich", "🪟 am Fenster", "🏥 beim Tierarzt"];
+  const CAT_EMOJI = ["🐈", "🐈‍⬛", "🐱", "😺", "😸", "😼", "🐯", "🦁"];
+  const TASK_ICONS = ["🍽️", "🧹", "💧", "👁️", "🍄", "💊", "🪥", "✂️", "🛁", "🧶", "⚖️", "✅"];
+  const WD_SHORT = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+  const fmtDayHead = new Intl.DateTimeFormat("de-DE", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" });
+
+  function dayTitle(k) {
+    const t = todayKey();
+    const base = fmtDayHead.format(keyToUtcDate(k)) + (k.slice(0, 4) !== t.slice(0, 4) ? " " + k.slice(0, 4) : "");
+    if (k === t) return "Heute · " + base;
+    if (k === addDays(t, -1)) return "Gestern · " + base;
+    if (k === addDays(t, 1)) return "Morgen · " + base;
+    return base;
+  }
+  const nowHM = () => fmtTime.format(new Date());
+
+  async function loadDay() {
+    const k = S.cal.day;
+    const [care, ev] = await Promise.all([
+      api("/api/care?day=" + k),
+      api("/api/events?from=" + k + "&to=" + addDays(k, 90)),
+    ]);
+    if (k !== S.cal.day) return;
+    S.care = care;
+    S.cal.dayEvents = eventsOnDay(ev.events, k);
+    const seen = new Set();
+    // Tägliche Termine nicht unter "Demnächst" (die stehen sonst immer da)
+    S.cal.upcoming = ev.events.filter((e) => e.day > k && e.recurrence !== "daily" && !seen.has(e.event_id) && seen.add(e.event_id)).slice(0, 8);
+    statusSync(care.status);
+    setCareBadge(care.status);
+  }
+  async function refreshDay() {
+    try { await loadDay(); } catch (e) { toast("Kalender: " + e.message); }
+    if (S.tab === "cal" && S.cal.mode === "day") renderDay();
+  }
+
+  function renderDay() {
+    const k = S.cal.day, t = todayKey();
+    $("cal-title").textContent = dayTitle(k);
+    const box = $("cal-day");
+    const d = S.care;
+    if (!d || d.day !== k || !CC()) { box.innerHTML = '<div class="ev-empty" style="padding:20px">Lädt …</div>'; return; }
+    const now = Date.now();
+    let html = '<div class="cats-bar">' + d.cats.map(catChip).join("") + '<button class="cat-chip add" data-catadd>＋ Katze</button></div>';
+    const shown = d.tasks.filter((x) => x.due || d.logs.some((l) => l.task_id === x.id));
+    html += shown.map((x) => careCard(x, d.logs.filter((l) => l.task_id === x.id), k === t, now)).join("");
+    const rest = d.tasks.filter((x) => !shown.includes(x));
+    if (rest.length) {
+      html += '<div class="notdue">' + (k === t ? "Heute" : "An diesem Tag") + " nicht dran: " +
+        rest.map((x) => '<button class="linkish" data-manual="' + esc(x.id) + '">' + esc((x.icon ? x.icon + " " : "") + x.name) + "</button>").join(" · ") + "</div>";
+    }
+    html += '<h3 class="sec">Termine</h3>' + (S.cal.dayEvents.length ? S.cal.dayEvents.map((e) => evHtml(e)).join("") : '<div class="ev-empty">Keine Termine.</div>');
+    html += '<h3 class="sec">Demnächst</h3>' + (S.cal.upcoming.length ? S.cal.upcoming.map((e) => evHtml(e, true)).join("") : '<div class="ev-empty">Nichts geplant.</div>');
+    html += '<div class="btn-row center-row"><button class="ghost small" data-newev>💉 Termin eintragen</button><button class="ghost small" data-managetasks>⚙️ Aufgaben</button></div>';
+    const scroll = box.scrollTop;
+    box.innerHTML = html;
+    box.scrollTop = scroll;
+  }
+
+  function catChip(c) {
+    return '<button class="cat-chip" data-cat="' + esc(c.id) + '"><span class="cat-emo">' + esc(c.emoji || "🐈") + '</span><span class="cat-txt"><b>' + esc(c.name) +
+      "</b><small>" + esc(c.status_text || "Status setzen") + "</small></span></button>";
+  }
+
+  function careCard(x, logs, isToday, now) {
+    const C = CC();
+    const la = x.last_at ? Date.parse(x.last_at) : 0;
+    const lv = C.timed(x) ? C.level(x, la, now) : null;
+    const litter = x.kind === "litter";
+    let sub;
+    const ago = !la ? "noch nie" : C.since(la, now) === "gerade eben" ? "gerade eben" : "vor " + C.since(la, now);
+    if (lv != null) sub = '<span class="lv-dot"></span>' + ago + " · " + (litter ? C.freshness(x, la, now) + " % frisch" : LV_WORD[lv]);
+    else sub = la ? "zuletzt " + C.clock(la, now) : "noch nie";
+    const label = litter ? "Gereinigt" : "Erledigt";
+    let h = '<div class="care-card' + (lv != null ? " " + LV_CLASS[lv] : "") + (litter ? " litter" : "") + '" data-task="' + esc(x.id) + '">' +
+      '<div class="cc-head"><button class="cc-name" data-manual="' + esc(x.id) + '" aria-label="' + esc(x.name) + ': Eintrag mit Uhrzeit/Notiz"><span class="cc-ico">' + esc(x.icon || "✅") +
+      '</span><span class="cc-txt"><b>' + esc(x.name) + "</b><small>" + sub + "</small></span></button>" +
+      (isToday
+        ? '<button class="cc-do" data-do="' + esc(x.id) + '" aria-label="' + esc(x.name) + ": " + label + '"><span>✓</span><small>' + label + "</small></button>"
+        : '<button class="cc-do ghosty" data-manual="' + esc(x.id) + '" aria-label="Eintrag hinzufügen"><span>＋</span><small>Eintrag</small></button>') + "</div>";
+    if (litter) {
+      const f = C.freshness(x, la, now);
+      h += '<div class="fresh"><i style="width:' + f + '%"></i></div>';
+    }
+    const want = Number(x.times_per_day) || 0;
+    if (want > 0) {
+      let slots = "";
+      for (let i = 0; i < Math.max(want, logs.length); i++) slots += '<span class="slot' + (i < logs.length ? " on" : "") + (i >= want ? " extra" : "") + '"></span>';
+      h += '<div class="slots">' + slots + '<span class="slot-txt">' + logs.length + " / " + want + (isToday ? " heute" : "") + "</span></div>";
+    }
+    if (logs.length) h += '<div class="logs">' + logs.map(logRow).join("") + "</div>";
+    return h + "</div>";
+  }
+
+  function logRow(l) {
+    const u = user(l.user_id);
+    const cats = (S.care.cats || []).map((c) => {
+      const on = l.cats.includes(c.id);
+      return '<button class="cat-tog' + (on ? " on" : "") + '" data-logcat="' + esc(l.id) + '" data-catid="' + esc(c.id) + '">' + (on ? "✓ " : "+") + esc(c.name) + "</button>";
+    }).join("");
+    return '<div class="log"><button class="log-main" data-log="' + esc(l.id) + '"><span class="log-time">' + esc(l.at_local.slice(11)) + "</span>" +
+      '<span class="log-who" style="color:' + esc(u.color || "inherit") + '">' + esc((u.avatar ? u.avatar + " " : "") + u.name) + "</span>" +
+      (l.note ? '<span class="log-note">📝 ' + esc(l.note) + "</span>" : "") + "</button>" + cats + "</div>";
+  }
+
+  function findTask(id) { return ((S.care && S.care.tasks) || []).find((x) => x.id === id); }
+  let lastDo = { id: null, t: 0 };
+  async function doTask(id) {
+    const x = findTask(id);
+    if (!x) return;
+    // Doppeltipp-Schutz
+    if (lastDo.id === id && Date.now() - lastDo.t < 8000) { toast("Schon eingetragen ✓ – zum Ändern auf den Eintrag tippen"); return; }
+    lastDo = { id, t: Date.now() };
+    if (navigator.vibrate) navigator.vibrate(20);
+    const iso = new Date().toISOString();
+    S.care.logs.push({ id: "tmp" + Date.now(), task_id: id, at: iso, at_local: todayKey() + "T" + nowHM(), day: todayKey(), user_id: S.me.id, note: null, cats: [] });
+    x.last_at = iso;
+    renderDay();
+    try {
+      await api("/api/care/logs", { method: "POST", body: JSON.stringify({ task_id: id }) });
+      toast((x.icon ? x.icon + " " : "") + x.name + " ✓ " + nowHM());
+    } catch (e) { toast(e.message); lastDo = { id: null, t: 0 }; }
+    refreshDay();
+  }
+
+  async function toggleLogCat(logId, catId) {
+    const l = S.care && S.care.logs.find((x) => x.id === logId);
+    if (!l || logId.startsWith("tmp")) return;
+    const cats = l.cats.includes(catId) ? l.cats.filter((c) => c !== catId) : l.cats.concat(catId);
+    l.cats = cats;
+    renderDay();
+    try { await api("/api/care/logs/" + logId, { method: "PATCH", body: JSON.stringify({ cats }) }); } catch (e) { toast(e.message); }
+    refreshDay();
+  }
+
+  function logForm(taskId, log) {
+    const x = findTask(taskId) || { name: "" };
+    const isNew = !log;
+    const k = S.cal.day, t = todayKey();
+    const dflt = isNew ? (k === t ? t + "T" + nowHM() : k + "T12:00") : log.at_local;
+    let sel = isNew ? [] : log.cats.slice();
+    const cats = S.care.cats || [];
+    openSheet("<h3>" + esc((x.icon ? x.icon + " " : "") + x.name) + (isNew ? " – Eintrag" : " – bearbeiten") + "</h3>" +
+      '<form class="form" id="log-form"><div class="row"><label>Datum<input type="date" name="date" required /></label><label>Uhrzeit<input type="time" name="time" required /></label></div>' +
+      (cats.length ? '<label>Katzen</label><div class="chips" id="lf-cats">' + cats.map((c) => '<button type="button" class="chip wide" data-c="' + esc(c.id) + '">' + esc((c.emoji || "🐈") + " " + c.name) + "</button>").join("") + "</div>" : "") +
+      '<label>Notiz<textarea name="note" maxlength="500" placeholder="z. B. halbe Portion, Tablette gegeben …"></textarea></label>' +
+      (isNew ? "" : '<p class="hint">Eingetragen von ' + esc(user(log.user_id).name) + "</p>") +
+      '<div class="form-buttons">' + (isNew ? "" : '<button type="button" class="danger" id="lf-del">Löschen</button>') +
+      '<button type="submit" class="primary">' + (isNew ? "Eintragen" : "Speichern") + "</button></div></form>",
+      (root) => {
+        const f = root.querySelector("#log-form");
+        f.date.value = dflt.slice(0, 10);
+        f.time.value = dflt.slice(11, 16);
+        f.date.max = t;
+        f.note.value = isNew ? "" : log.note || "";
+        const mark = () => root.querySelectorAll("[data-c]").forEach((b) => b.classList.toggle("sel", sel.includes(b.dataset.c)));
+        mark();
+        const cb = root.querySelector("#lf-cats");
+        if (cb) cb.addEventListener("click", (e) => {
+          const b = e.target.closest("[data-c]");
+          if (!b) return;
+          const id = b.dataset.c;
+          sel = sel.includes(id) ? sel.filter((c) => c !== id) : sel.concat(id);
+          mark();
+        });
+        f.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const body = { at: f.date.value + "T" + f.time.value, note: f.note.value, cats: sel };
+          try {
+            if (isNew) await api("/api/care/logs", { method: "POST", body: JSON.stringify(Object.assign({ task_id: taskId }, body)) });
+            else await api("/api/care/logs/" + log.id, { method: "PATCH", body: JSON.stringify(body) });
+            closeSheet();
+            toast(isNew ? "Eingetragen ✓" : "Gespeichert ✓");
+            refreshDay();
+          } catch (err) { toast(err.message); }
+        });
+        const del = root.querySelector("#lf-del");
+        if (del) del.addEventListener("click", async () => {
+          if (!confirm("Eintrag löschen?")) return;
+          try { await api("/api/care/logs/" + log.id, { method: "DELETE" }); closeSheet(); toast("Gelöscht"); refreshDay(); }
+          catch (err) { toast(err.message); }
+        });
+      });
+  }
+
+  function catSheet(cat) {
+    const isNew = !cat;
+    let emo = cat ? cat.emoji || "🐈" : "🐈";
+    const setStatus = async (text) => {
+      try {
+        await api("/api/cats/" + cat.id, { method: "PATCH", body: JSON.stringify({ status_text: text }) });
+        closeSheet();
+        toast(text ? cat.name + ": " + text : "Status entfernt");
+        refreshDay();
+      } catch (err) { toast(err.message); }
+    };
+    let top = "";
+    if (!isNew) {
+      top = '<p class="muted">Was ist gerade los? Ein Tipp genügt.</p><div class="pills">' +
+        CAT_STATUS.map((s) => '<button type="button" class="pill' + (cat.status_text === s ? " sel" : "") + '" data-st="' + esc(s) + '">' + esc(s) + "</button>").join("") + "</div>" +
+        '<form class="wl-add" id="cat-st"><input type="text" maxlength="60" placeholder="Eigener Status …" /><button class="primary small" type="submit">OK</button></form>' +
+        (cat.status_text ? '<p class="hint">Gesetzt von ' + esc(user(cat.status_by).name) + ", " + esc(CC().clock(Date.parse(cat.status_at), Date.now())) +
+          ' · <button type="button" class="linkish" data-stclear>Status entfernen</button></p>' : "") + '<hr class="sep" />';
+    }
+    openSheet("<h3>" + (isNew ? "Neue Katze" : esc((cat.emoji || "🐈") + " " + cat.name)) + "</h3>" + top +
+      '<form class="form" id="cat-form"><label>Name<input type="text" name="name" maxlength="30" required placeholder="z. B. Feline" /></label>' +
+      '<label>Bild</label><div class="chips" id="cat-emo">' + CAT_EMOJI.map((a) => '<button type="button" class="chip" data-a="' + a + '">' + a + "</button>").join("") + "</div>" +
+      '<div class="form-buttons">' + (isNew ? "" : '<button type="button" class="danger" id="cat-del">Entfernen</button>') +
+      '<button type="submit" class="primary">' + (isNew ? "Anlegen" : "Speichern") + "</button></div></form>",
+      (root) => {
+        const f = root.querySelector("#cat-form");
+        f.name.value = cat ? cat.name : "";
+        const mark = () => root.querySelectorAll("[data-a]").forEach((b) => b.classList.toggle("sel", b.dataset.a === emo));
+        mark();
+        root.querySelector("#cat-emo").addEventListener("click", (e) => { const b = e.target.closest("[data-a]"); if (b) { emo = b.dataset.a; mark(); } });
+        root.querySelectorAll("[data-st]").forEach((b) => b.addEventListener("click", () => setStatus(b.dataset.st)));
+        const clr = root.querySelector("[data-stclear]");
+        if (clr) clr.addEventListener("click", () => setStatus(""));
+        const own = root.querySelector("#cat-st");
+        if (own) own.addEventListener("submit", (e) => { e.preventDefault(); const v = own.querySelector("input").value.trim(); if (v) setStatus(v); });
+        f.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          try {
+            await api(isNew ? "/api/cats" : "/api/cats/" + cat.id, { method: isNew ? "POST" : "PATCH", body: JSON.stringify({ name: f.name.value.trim(), emoji: emo }) });
+            closeSheet(); toast("Gespeichert ✓"); refreshDay();
+          } catch (err) { toast(err.message); }
+        });
+        const del = root.querySelector("#cat-del");
+        if (del) del.addEventListener("click", async () => {
+          if (!confirm(cat.name + " aus der Liste entfernen?")) return;
+          try { await api("/api/cats/" + cat.id, { method: "DELETE" }); closeSheet(); toast("Entfernt"); refreshDay(); } catch (err) { toast(err.message); }
+        });
+      });
+  }
+
+  async function manageCats() {
+    if (!S.care) await loadDay().catch(() => {});
+    const cats = (S.care && S.care.cats) || [];
+    openSheet("<h3>Katzen</h3><div class=\"actions\">" + cats.map((c) => '<button data-c="' + esc(c.id) + '">' + esc((c.emoji || "🐈") + " " + c.name) +
+      (c.status_text ? ' <small class="muted">· ' + esc(c.status_text) + "</small>" : "") + "</button>").join("") + "</div>" +
+      '<div class="form-buttons"><button class="primary" id="cat-new">＋ Katze hinzufügen</button></div>', (root) => {
+        root.querySelectorAll("[data-c]").forEach((b) => b.addEventListener("click", () => catSheet(cats.find((c) => c.id === b.dataset.c))));
+        root.querySelector("#cat-new").addEventListener("click", () => catSheet(null));
+      });
+  }
+
+  function ruleText(x) {
+    const C = CC();
+    let r = x.recurrence === "every_n_days" ? "Alle " + (x.interval_n || 1) + " Tage" : C.RULES[x.recurrence] || "Täglich";
+    if ((x.recurrence === "weekly" || x.recurrence === "biweekly") && x.weekdays) r += " (" + String(x.weekdays).split(",").map((n) => WD_SHORT[n - 1]).join(", ") + ")";
+    if (Number(x.times_per_day)) r += " · " + x.times_per_day + "× am Tag";
+    if (C.timed(x)) r += " · Ampel " + [x.warn_h, x.alarm_h, x.critical_h].map((v) => (v == null ? "–" : v)).join(" / ") + " Std.";
+    if (x.quiet_start) r += " · Ruhe " + x.quiet_start + "–" + x.quiet_end;
+    return r;
+  }
+
+  async function manageTasks() {
+    let tasks;
+    try { tasks = (await api("/api/care/tasks")).tasks; } catch (e) { toast(e.message); return; }
+    openSheet("<h3>Pflege-Aufgaben</h3><div class=\"actions\">" + tasks.map((x) => '<button data-edit="' + esc(x.id) + '"><b>' + esc((x.icon || "✅") + " " + x.name) +
+      '</b><br /><small class="muted">' + esc(ruleText(x)) + "</small></button>").join("") + "</div>" +
+      '<div class="form-buttons"><button class="primary" id="task-new">＋ Neue Aufgabe</button></div>', (root) => {
+        root.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => taskForm(tasks.find((x) => x.id === b.dataset.edit))));
+        root.querySelector("#task-new").addEventListener("click", () => taskForm(null));
+      });
+  }
+
+  function taskForm(x) {
+    const isNew = !x;
+    let icon = x ? x.icon || "✅" : "✅";
+    let wds = x && x.weekdays ? String(x.weekdays).split(",").map(Number) : [];
+    const recOpts = Object.entries(CC().RULES).map(([k, l]) => '<option value="' + k + '">' + l + "</option>").join("");
+    openSheet("<h3>" + (isNew ? "Neue Aufgabe" : "Aufgabe bearbeiten") + "</h3>" +
+      '<form class="form" id="tf">' +
+      '<label>Name<input type="text" name="name" maxlength="40" required placeholder="z. B. Wasser wechseln" /></label>' +
+      '<label>Symbol</label><div class="chips" id="tf-ico">' + TASK_ICONS.map((a) => '<button type="button" class="chip" data-a="' + a + '">' + a + "</button>").join("") + "</div>" +
+      '<div class="row"><label>Art<select name="kind"><option value="task">Aufgabe</option><option value="litter">Katzenklo (Zustand)</option></select></label>' +
+      '<label>Wie oft am Tag<input type="number" name="times" min="0" max="24" inputmode="numeric" /></label></div>' +
+      '<div class="row"><label>Regel<select name="rec">' + recOpts + "</select></label>" +
+      '<label class="n-only">Alle … Tage<input type="number" name="n" min="1" max="365" inputmode="numeric" /></label></div>' +
+      '<div class="wd-only"><label>Wochentage</label><div class="chips" id="tf-wd">' + WD_SHORT.map((w, i) => '<button type="button" class="chip wd" data-wd="' + (i + 1) + '">' + w + "</button>").join("") + "</div></div>" +
+      "<label>Ab<input type=\"date\" name=\"start\" /></label>" +
+      '<label>Ampel: Stunden seit dem letzten Mal (leer = keine Ampel)</label>' +
+      '<div class="row3"><label>🟡 Gelb<input type="number" name="warn" min="0" step="0.5" inputmode="decimal" /></label><label>🔴 Rot<input type="number" name="alarm" min="0" step="0.5" inputmode="decimal" /></label>' +
+      '<label>⚫ Schwarz<input type="number" name="crit" min="0" step="0.5" inputmode="decimal" /></label></div>' +
+      '<label>Ruhezeit: Status darf schlechter werden, meldet aber nichts – auch nicht nachträglich</label>' +
+      '<div class="row"><label>von<input type="time" name="qs" /></label><label>bis<input type="time" name="qe" /></label></div>' +
+      '<div class="form-buttons">' + (isNew ? "" : '<button type="button" class="danger" id="tf-del">Löschen</button>') +
+      '<button type="submit" class="primary">' + (isNew ? "Anlegen" : "Speichern") + "</button></div></form>",
+      (root) => {
+        const f = root.querySelector("#tf");
+        const v = (n) => (n == null ? "" : String(n));
+        f.name.value = x ? x.name : "";
+        f.kind.value = x ? x.kind || "task" : "task";
+        f.times.value = x ? v(x.times_per_day) : "1";
+        f.rec.value = x ? x.recurrence || "daily" : "daily";
+        f.n.value = x ? v(x.interval_n || 1) : "2";
+        f.start.value = x ? x.start_date || todayKey() : todayKey();
+        f.warn.value = x ? v(x.warn_h) : "";
+        f.alarm.value = x ? v(x.alarm_h) : "";
+        f.crit.value = x ? v(x.critical_h) : "";
+        f.qs.value = x ? x.quiet_start || "" : "";
+        f.qe.value = x ? x.quiet_end || "" : "";
+        const sync = () => {
+          root.querySelector(".n-only").style.visibility = f.rec.value === "every_n_days" ? "visible" : "hidden";
+          root.querySelector(".wd-only").hidden = !(f.rec.value === "weekly" || f.rec.value === "biweekly");
+          root.querySelectorAll("[data-a]").forEach((b) => b.classList.toggle("sel", b.dataset.a === icon));
+          root.querySelectorAll("[data-wd]").forEach((b) => b.classList.toggle("sel", wds.includes(Number(b.dataset.wd))));
+        };
+        sync();
+        f.rec.addEventListener("change", sync);
+        f.kind.addEventListener("change", () => {
+          if (f.kind.value === "litter" && isNew) { f.times.value = "0"; f.warn.value = "24"; f.alarm.value = "36"; f.crit.value = "48"; f.qs.value = "22:00"; f.qe.value = "10:00"; icon = "🧹"; sync(); }
+        });
+        root.querySelector("#tf-ico").addEventListener("click", (e) => { const b = e.target.closest("[data-a]"); if (b) { icon = b.dataset.a; sync(); } });
+        root.querySelector("#tf-wd").addEventListener("click", (e) => {
+          const b = e.target.closest("[data-wd]");
+          if (!b) return;
+          const n = Number(b.dataset.wd);
+          wds = wds.includes(n) ? wds.filter((w) => w !== n) : wds.concat(n);
+          sync();
+        });
+        f.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const body = {
+            name: f.name.value.trim(), icon, kind: f.kind.value, times_per_day: f.times.value === "" ? 0 : Number(f.times.value),
+            recurrence: f.rec.value, interval_n: Number(f.n.value) || 1, weekdays: wds.sort().join(","), start_date: f.start.value || todayKey(),
+            warn_h: f.warn.value, alarm_h: f.alarm.value, critical_h: f.crit.value, quiet_start: f.qs.value, quiet_end: f.qe.value,
+          };
+          try {
+            await api(isNew ? "/api/care/tasks" : "/api/care/tasks/" + x.id, { method: isNew ? "POST" : "PATCH", body: JSON.stringify(body) });
+            toast(isNew ? "Aufgabe angelegt ✓" : "Gespeichert ✓");
+            manageTasks();
+            refreshDay();
+          } catch (err) { toast(err.message); }
+        });
+        const del = root.querySelector("#tf-del");
+        if (del) del.addEventListener("click", async () => {
+          if (!confirm("„" + x.name + "“ löschen? Alte Einträge bleiben gespeichert.")) return;
+          try { await api("/api/care/tasks/" + x.id, { method: "DELETE" }); toast("Gelöscht"); manageTasks(); refreshDay(); } catch (err) { toast(err.message); }
+        });
+      });
+  }
+
+  $("cal-day").addEventListener("click", (e) => {
+    const g = (sel) => e.target.closest(sel);
+    let b;
+    if ((b = g("[data-do]"))) return doTask(b.dataset.do);
+    if ((b = g("[data-logcat]"))) return toggleLogCat(b.dataset.logcat, b.dataset.catid);
+    if ((b = g("[data-log]"))) {
+      const l = S.care.logs.find((x) => x.id === b.dataset.log);
+      if (l && !l.id.startsWith("tmp")) logForm(l.task_id, l);
+      return;
+    }
+    if ((b = g("[data-manual]"))) return logForm(b.dataset.manual, null);
+    if ((b = g("[data-cat]"))) return catSheet(S.care.cats.find((c) => c.id === b.dataset.cat));
+    if (g("[data-catadd]")) return catSheet(null);
+    if (g("[data-newev]")) { S.cal.formDay = S.cal.day; return eventForm(null); }
+    if (g("[data-managetasks]")) return manageTasks();
+  });
+  // Wischen: Tag vor/zurück
+  (function () {
+    let x0 = null, y0 = null;
+    const el = $("cal-day");
+    el.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+    el.addEventListener("touchend", (e) => {
+      if (x0 == null) return;
+      const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+      if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6) shiftDay(dx < 0 ? 1 : -1);
+      x0 = null;
+    }, { passive: true });
+  })();
+  function shiftDay(n) { S.cal.day = addDays(S.cal.day, n); loadCalendar(); }
+  // "vor 3 Std. 12 Min." aktuell halten
+  setInterval(() => {
+    if (S.tab === "cal" && S.cal.mode === "day" && document.visibilityState === "visible" && $("sheet").hidden) renderDay();
+  }, 60000);
+
+  function setCareBadge(st) {
+    S.careWorst = st ? Number(st.worst) || 0 : 0;
+    $("care-badge").hidden = !(S.careWorst >= 2 && S.tab !== "cal");
+  }
+
+  // ---------- Statusleiste (Android) ----------
+  async function statusSync(st) {
+    if (!NATIVE || !Plugins.CatnipNative || !st) return;
+    const info = await nativeInfo();
+    if (!info || !info.status) return; // ältere App-Version ohne Statusleiste
+    try { await Plugins.CatnipNative.setStatus(Object.assign({}, st, { enabled: S.statusOn })); } catch {}
+  }
+  async function renderStatusCard() {
+    const info = await nativeInfo();
+    $("status-card").hidden = !(info && info.status);
+    $("status-toggle").checked = S.statusOn;
+  }
+  $("status-toggle").addEventListener("change", async (e) => {
+    S.statusOn = e.target.checked;
+    localStorage.setItem("catnip_status", S.statusOn ? "1" : "0");
+    try { await Plugins.CatnipNative.setStatus({ enabled: S.statusOn }); } catch {}
+    const tok = localStorage.getItem("catnip_fcm");
+    if (tok) api("/api/push/fcm-token", { method: "POST", body: JSON.stringify({ token: tok, platform: "android", status: S.statusOn }) }).catch(() => {});
+    if (S.statusOn) { try { statusSync(await api("/api/status")); } catch {} }
+    toast(S.statusOn ? "Statusleiste an" : "Statusleiste aus");
+  });
+  $("manage-tasks").addEventListener("click", () => manageTasks());
+  $("manage-cats").addEventListener("click", () => manageCats());
+
+  // ---------- Miau ----------
+  let miauAudio = null;
+  function playMiau() {
+    try {
+      if (!miauAudio) miauAudio = new Audio("/miau.mp3");
+      miauAudio.currentTime = 0;
+      miauAudio.play().catch(() => {});
+    } catch {}
+    if (navigator.vibrate) navigator.vibrate([0, 120, 80, 160]);
+  }
+  async function sendMiau(btn) {
+    if (btn) { btn.disabled = true; setTimeout(() => { btn.disabled = false; }, 2500); }
+    playMiau();
+    const p = peer();
+    try {
+      const r = await api("/api/push/miau", { method: "POST" });
+      toast(r.ok ? "Miau an " + (p ? p.name : "die andere Person") + " geschickt 🐱" : "Miau gesendet – aber " + (p ? p.name : "das andere Handy") + " hat noch keine Benachrichtigungen eingerichtet");
+    } catch (e) { toast(e.message); }
+  }
+  $("miau-btn").addEventListener("click", (e) => sendMiau(e.currentTarget));
+  $("nudge-btn").addEventListener("click", (e) => sendMiau(e.currentTarget));
 
   // ---------- Wochenplaner ----------
   const WD_NAMES = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
@@ -732,7 +1188,7 @@
       for (const it of wk.items) {
         const marks = wk.marks.filter((m) => m.day === k && m.item_id === it.id);
         html += '<div class="tally-row"><button class="tally-tap" data-mark="' + esc(it.id) + '" data-day="' + k + '" aria-label="' + esc(it.name) + ': Strich hinzufügen">' +
-          '<span class="tally-label">' + esc(it.name) + ":</span>" + tallyHtml(marks) + "</button>" +
+          '<span class="tally-label">' + esc((it.icon ? it.icon + " " : "") + it.name) + ":</span>" + tallyHtml(marks) + "</button>" +
           (marks.length ? '<button class="tally-minus" data-unmark="' + esc(it.id) + '" data-day="' + k + '" aria-label="Strich entfernen">−</button>' : "") + "</div>";
       }
       html += "</div></div>";
@@ -745,7 +1201,7 @@
         '</span><button class="x icon-btn" data-wldel="' + esc(n.id) + '" aria-label="Löschen">✕</button></label>').join("") +
         '<form class="wl-add" data-kind="' + kind + '"><input type="text" maxlength="300" placeholder="Hinzufügen …" /><button class="ghost small" type="submit">＋</button></form></div>';
     }
-    html += '</div><button class="ghost small week-edit-rows" id="edit-rows">Strichlisten-Zeilen bearbeiten</button>';
+    html += '</div><button class="ghost small week-edit-rows" id="edit-rows">⚙️ Strichlisten = Pflege-Aufgaben bearbeiten</button>';
     // Angefangene Eingaben beim Neuzeichnen (z. B. durch den Abgleich) nicht verlieren
     const box = $("cal-week");
     const keep = {};
@@ -784,7 +1240,7 @@
     if (um) { weekAction(() => api("/api/tracker/marks", { method: "DELETE", body: JSON.stringify({ item_id: um.dataset.unmark, day: um.dataset.day }) })); return; }
     const del = e.target.closest("[data-wldel]");
     if (del) { e.preventDefault(); weekAction(() => api("/api/week/items/" + del.dataset.wldel, { method: "DELETE" })); return; }
-    if (e.target.closest("#edit-rows")) editRows();
+    if (e.target.closest("#edit-rows")) manageTasks();
   });
   $("cal-week").addEventListener("change", (e) => {
     const cb = e.target.closest("[data-wl]");
@@ -800,34 +1256,6 @@
     inp.value = "";
     weekAction(() => api("/api/week/items", { method: "POST", body: JSON.stringify({ week: S.cal.week, kind: f.dataset.kind, text }) }));
   });
-
-  function editRows() {
-    const items = (S.cal.wk && S.cal.wk.items) || [];
-    openSheet("<h3>Strichlisten-Zeilen</h3><p class=\"muted\">Diese Zeilen erscheinen an jedem Tag. Alte Striche bleiben beim Löschen gespeichert.</p>" +
-      '<div class="form">' + items.map((it) => '<div class="wl-add" style="margin:0"><input type="text" maxlength="30" data-row="' + esc(it.id) + '" value="' + esc(it.name) +
-        '" /><button class="danger small" data-rowdel="' + esc(it.id) + '">Löschen</button></div>').join("") +
-      '<form class="wl-add" id="row-add"><input type="text" maxlength="30" placeholder="Neue Zeile, z. B. Wasser" /><button class="primary small" type="submit">＋</button></form>' +
-      '<div class="form-buttons"><button class="primary" id="rows-done">Fertig</button></div></div>',
-      (root) => {
-        root.querySelectorAll("[data-row]").forEach((inp) => inp.addEventListener("change", () => {
-          const name = inp.value.trim();
-          if (name) weekAction(() => api("/api/tracker/items/" + inp.dataset.row, { method: "PATCH", body: JSON.stringify({ name }) }));
-        }));
-        root.querySelectorAll("[data-rowdel]").forEach((b) => b.addEventListener("click", async () => {
-          if (!confirm("Zeile „" + b.previousElementSibling.value + "“ entfernen?")) return;
-          await weekAction(() => api("/api/tracker/items/" + b.dataset.rowdel, { method: "DELETE" }));
-          editRows();
-        }));
-        root.querySelector("#row-add").addEventListener("submit", async (e) => {
-          e.preventDefault();
-          const name = e.target.querySelector("input").value.trim();
-          if (!name) return;
-          await weekAction(() => api("/api/tracker/items", { method: "POST", body: JSON.stringify({ name }) }));
-          editRows();
-        });
-        root.querySelector("#rows-done").addEventListener("click", closeSheet);
-      });
-  }
 
   // ---------- Blatt ----------
   function openSheet(html, init) {
@@ -905,18 +1333,31 @@
     try {
       await PN.createChannel({ id: "messages", name: "Nachrichten", description: "Neue Nachrichten", importance: 5, visibility: 1, vibration: true });
       await PN.createChannel({ id: "events", name: "Termine", description: "Termine und Erinnerungen", importance: 4, visibility: 1, vibration: true });
+      // "miau" (mit eigenem Ton) legt die App selbst an – hier nicht, sonst fehlt der Ton dauerhaft
+      await PN.createChannel({ id: "care", name: "Pflege-Ampel", description: "Futter/Katzenklo wird gelb, rot oder schwarz", importance: 4, visibility: 1, vibration: true });
     } catch {}
     if (!nativeListeners) {
       nativeListeners = true;
       PN.addListener("registration", async (t) => {
-        try { await api("/api/push/fcm-token", { method: "POST", body: JSON.stringify({ token: t.value, platform: "android" }) }); refreshPushState(); } catch {}
+        localStorage.setItem("catnip_fcm", t.value);
+        try {
+          const r = await api("/api/push/fcm-token", { method: "POST", body: JSON.stringify({ token: t.value, platform: "android", status: S.statusOn }) });
+          refreshPushState();
+          statusSync(r.status);
+        } catch {}
       });
       PN.addListener("registrationError", (e) => { if (interactive) toast("Push-Anmeldung fehlgeschlagen: " + (e && e.error)); });
-      PN.addListener("pushNotificationReceived", () => { syncNow(false).catch(() => {}); if (S.tab === "cal") loadCalendar(); });
+      PN.addListener("pushNotificationReceived", (n) => {
+        const d = (n && n.data) || {};
+        if (d.type === "miau") playMiau();
+        syncNow(false).catch(() => {});
+        if (S.tab === "cal") loadCalendar();
+      });
       PN.addListener("pushNotificationActionPerformed", (a) => {
         const d = (a && a.notification && a.notification.data) || {};
-        if (d.type === "event") { if (d.day) openDay(d.day); else showTab("cal"); }
-        else showTab("chat");
+        if (d.type === "event" && d.day) openDay(d.day);
+        else if (d.type === "message" || d.type === "test") showTab("chat");
+        else { S.cal.mode = "day"; S.cal.day = todayKey(); showTab("cal"); }
         syncNow(false).catch(() => {});
       });
     }
@@ -974,7 +1415,7 @@
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.addEventListener("message", (e) => {
       const d = e.data || {};
-      if (d.type === "push") syncNow(false).catch(() => {});
+      if (d.type === "push") { syncNow(false).catch(() => {}); if (d.data && d.data.type === "miau") playMiau(); }
       if (d.type === "open") { if (d.tab === "cal" && d.day) openDay(d.day); else showTab(d.tab || "chat"); }
     });
   }

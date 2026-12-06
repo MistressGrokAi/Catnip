@@ -1,6 +1,6 @@
 // Catnip – Service Worker: Offline-Hülle und Benachrichtigungen im Browser / auf dem iPhone.
-const VERSION = "catnip-v2";
-const SHELL = ["/", "/index.html", "/styles.css?v=2", "/app.js?v=2", "/manifest.webmanifest", "/icon.svg"];
+const VERSION = "catnip-v3";
+const SHELL = ["/", "/index.html", "/styles.css?v=3", "/care.js?v=3", "/app.js?v=3", "/manifest.webmanifest", "/icon.svg", "/miau.mp3"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -37,7 +37,7 @@ self.addEventListener("push", (e) => {
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
   const d = e.notification.data || {};
-  const tab = d.type === "event" ? "cal" : "chat";
+  const tab = d.type === "message" || d.type === "test" ? "chat" : "cal";
   const target = "/?tab=" + tab + (d.day ? "&day=" + encodeURIComponent(d.day) : "");
   e.waitUntil(clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
     for (const c of list) {

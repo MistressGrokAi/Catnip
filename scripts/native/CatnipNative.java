@@ -1,6 +1,6 @@
 package de.catnip.app;
 
-// Capacitor-Plugin "CatnipNative": Versionsinfo und Update-Installation.
+// Capacitor-Plugin "CatnipNative": Versionsinfo, Update-Installation und Statusleiste.
 
 import android.content.Context;
 import android.content.Intent;
@@ -43,6 +43,38 @@ public class CatnipNative extends Plugin {
         }
         o.put("firebase", firebase);
         o.put("canInstall", Build.VERSION.SDK_INT < 26 || c.getPackageManager().canRequestPackageInstalls());
+        o.put("status", true); // kann Statusleiste + Miau-Kanal
+        call.resolve(o);
+    }
+
+    // Statusleiste: { enabled?: bool, title, text, icon_text, when, level, worst }
+    @PluginMethod
+    public void setStatus(PluginCall call) {
+        Context c = getContext();
+        try {
+            StatusNotifier.ensureChannels(c);
+            if (call.getData().has("enabled")) {
+                StatusNotifier.prefs(c).edit().putBoolean("enabled", Boolean.TRUE.equals(call.getBoolean("enabled", true))).apply();
+            }
+            java.util.Map<String, String> m = new java.util.HashMap<>();
+            for (String k : StatusNotifier.KEYS) {
+                if (call.getData().has(k)) m.put(k, String.valueOf(call.getData().opt(k)));
+            }
+            if (!m.isEmpty()) StatusNotifier.update(c, m);
+            else if (StatusNotifier.enabled(c)) StatusNotifier.show(c);
+            else StatusNotifier.cancel(c);
+            JSObject o = new JSObject();
+            o.put("enabled", StatusNotifier.enabled(c));
+            call.resolve(o);
+        } catch (Exception ex) {
+            call.reject("Statusleiste: " + ex.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void statusInfo(PluginCall call) {
+        JSObject o = new JSObject();
+        o.put("enabled", StatusNotifier.enabled(getContext()));
         call.resolve(o);
     }
 

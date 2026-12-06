@@ -3,15 +3,16 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
-  <meta name="theme-color" content="#7c5cbf" />
+  <meta name="theme-color" content="#15121c" />
+  <meta name="color-scheme" content="dark" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Catnip" />
   <title>Catnip</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
-  <link rel="stylesheet" href="/styles.css?v=2" />
+  <link rel="stylesheet" href="/styles.css?v=3" />
 </head>
 <body>
   <!-- Anmeldung -->
@@ -19,7 +20,7 @@
     <div class="login-card">
       <img src="/icon.svg" alt="" class="login-logo" />
       <h1>Catnip</h1>
-      <p class="muted">Euer gemeinsamer Chat und Kalender.</p>
+      <p class="muted">Euer gemeinsamer Katzen-Kalender und Chat.</p>
       <form id="login-form" autocomplete="off">
         <label for="login-code">Dein Zugangscode</label>
         <input id="login-code" type="text" inputmode="text" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="z. B. katze-…" required />
@@ -46,7 +47,7 @@
               <div class="peer-status muted" id="peer-status"></div>
             </div>
           </div>
-          <button id="nudge-btn" class="icon-btn" title="Anstupsen" aria-label="Anstupsen">🐾</button>
+          <button id="nudge-btn" class="icon-btn" title="Miau senden" aria-label="Miau senden">🐱</button>
         </header>
         <div id="messages" class="messages" aria-live="polite">
           <button id="older-btn" class="ghost small older" hidden>Ältere Nachrichten laden</button>
@@ -68,19 +69,24 @@
         </div>
       </section>
 
-      <!-- Kalender -->
+      <!-- Kalender (Startseite) -->
       <section id="view-cal" class="view" hidden>
         <header class="cal-head">
-          <button id="cal-prev" class="icon-btn" aria-label="Vorheriger Monat">‹</button>
-          <button id="cal-title" class="cal-title">…</button>
-          <button id="cal-next" class="icon-btn" aria-label="Nächster Monat">›</button>
-          <div class="seg">
-            <button id="cal-mode-week" class="seg-btn active">Woche</button>
+          <div class="cal-nav">
+            <button id="cal-prev" class="icon-btn" aria-label="Zurück">‹</button>
+            <button id="cal-title" class="cal-title">…</button>
+            <button id="cal-next" class="icon-btn" aria-label="Weiter">›</button>
+            <button id="miau-btn" class="miau-btn" aria-label="Miau senden">🐱 Miau</button>
+          </div>
+          <div class="seg seg4">
+            <button id="cal-mode-day" class="seg-btn active">Tag</button>
+            <button id="cal-mode-week" class="seg-btn">Woche</button>
             <button id="cal-mode-month" class="seg-btn">Monat</button>
             <button id="cal-mode-list" class="seg-btn">Liste</button>
           </div>
         </header>
-        <div id="cal-week" class="week"></div>
+        <div id="cal-day" class="dayv"></div>
+        <div id="cal-week" class="week" hidden></div>
         <div id="cal-month" hidden>
           <div class="cal-grid cal-weekdays"><span>Mo</span><span>Di</span><span>Mi</span><span>Do</span><span>Fr</span><span>Sa</span><span>So</span></div>
           <div id="cal-grid" class="cal-grid"></div>
@@ -103,6 +109,19 @@
                 <button id="edit-profile" class="ghost small">Bearbeiten</button>
               </div>
             </div>
+          </div>
+          <div class="card">
+            <h2>Pflege & Katzen</h2>
+            <p class="muted">Futter, Katzenklo, Augen … mit Regeln, Ampel und Ruhezeit.</p>
+            <div class="btn-row">
+              <button id="manage-tasks" class="ghost small">Aufgaben verwalten</button>
+              <button id="manage-cats" class="ghost small">Katzen verwalten</button>
+            </div>
+          </div>
+          <div class="card" id="status-card" hidden>
+            <h2>Statusleiste</h2>
+            <p class="muted">Zeigt Futter, Katzenklo und Katzen dauerhaft oben in der Statusleiste – wie eine Wetter-App.</p>
+            <label class="switch">Anzeigen <input type="checkbox" id="status-toggle" /></label>
           </div>
           <div class="card">
             <h2>Benachrichtigungen</h2>
@@ -130,8 +149,8 @@
     </main>
 
     <nav class="tabs">
-      <button class="tab active" data-tab="chat"><span class="tab-ico">💬</span><span>Chat</span><span id="unread-badge" class="badge" hidden>0</span></button>
-      <button class="tab" data-tab="cal"><span class="tab-ico">📅</span><span>Kalender</span></button>
+      <button class="tab active" data-tab="cal"><span class="tab-ico">📅</span><span>Kalender</span><span id="care-badge" class="badge dotbadge" hidden></span></button>
+      <button class="tab" data-tab="chat"><span class="tab-ico">💬</span><span>Chat</span><span id="unread-badge" class="badge" hidden>0</span></button>
       <button class="tab" data-tab="more"><span class="tab-ico">⚙️</span><span>Mehr</span></button>
     </nav>
   </div>
@@ -142,6 +161,7 @@
   <div id="viewer" class="viewer" hidden><img id="viewer-img" alt="" /></div>
   <div id="toast" class="toast" hidden></div>
 
-  <script src="/app.js?v=2"></script>
+  <script type="module" src="/care.js?v=3"></script>
+  <script type="module" src="/app.js?v=3"></script>
 </body>
 </html>

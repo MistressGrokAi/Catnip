@@ -66,6 +66,7 @@ export function nthOccurrence(startMs, recurrence, n) {
   switch (recurrence) {
     case "daily": return localToUtc(p.y, p.m, p.d + n, p.h, p.mi);
     case "weekly": return localToUtc(p.y, p.m, p.d + 7 * n, p.h, p.mi);
+    case "biweekly": return localToUtc(p.y, p.m, p.d + 14 * n, p.h, p.mi);
     case "monthly": {
       const tot = p.m - 1 + n;
       const y = p.y + Math.floor(tot / 12), m = (tot % 12) + 1;
@@ -79,7 +80,7 @@ export function nthOccurrence(startMs, recurrence, n) {
   }
 }
 
-const APPROX = { daily: 864e5, weekly: 7 * 864e5, monthly: 28 * 864e5, yearly: 365 * 864e5 };
+const APPROX = { daily: 864e5, weekly: 7 * 864e5, biweekly: 14 * 864e5, monthly: 28 * 864e5, yearly: 365 * 864e5 };
 export const RECURRENCES = Object.keys(APPROX);
 
 /**
