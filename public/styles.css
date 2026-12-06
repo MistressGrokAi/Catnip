@@ -366,7 +366,6 @@ main { flex: 1; min-height: 0; position: relative; }
 .log { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .log-main { display: flex; gap: 8px; align-items: baseline; flex: 1; min-width: 0; text-align: left; padding: 5px 0; font-size: 14px; }
 .log-time { font-weight: 700; font-variant-numeric: tabular-nums; }
-.log-who { font-size: 13px; white-space: nowrap; }
 .log-note { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .cat-tog { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1.5px dashed var(--line); color: var(--muted); }
 .cat-tog.on { border-style: solid; border-color: var(--accent); color: var(--fg); background: color-mix(in srgb, var(--accent) 22%, transparent); }
@@ -387,16 +386,3 @@ hr.sep { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
 .dotbadge { min-width: 10px; width: 10px; height: 10px; padding: 0; top: 6px; }
 .more .switch { display: flex; align-items: center; justify-content: space-between; font-weight: 500; }
 .more .switch input { width: 22px; height: 22px; accent-color: var(--accent); }
-
-/* Wer hat's gemacht? */
-.seg2 { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 10px; }
-.seg2 .seg-btn { padding: 6px 0; }
-.who-stats { margin-bottom: 10px; }
-.who-row { margin-bottom: 10px; }
-.who-head { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 14px; color: var(--fg); margin-bottom: 4px; }
-.who-head b { font-weight: 600; }
-.who-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--bg3); gap: 2px; }
-.who-bar i { display: block; }
-.audit { display: grid; grid-template-columns: 44px auto 1fr; gap: 8px; padding: 6px 2px; border-bottom: 1px solid var(--line); font-size: 14px; align-items: baseline; }
-.audit .tm { color: var(--muted); font-variant-numeric: tabular-nums; }
-.audit .who { font-weight: 600; white-space: nowrap; }

@@ -5,7 +5,7 @@ Tag/Woche/Monat/Liste immer sichtbar) mit **Katzen-Pflege**: Futter, Katzenklo, 
 (nimmt die aktuelle Uhrzeit), Einträge nachträglich mit Uhrzeit/Notiz bearbeiten, „+Feline“ pro Eintrag,
 Regeln (täglich, wöchentlich, alle 2 Wochen, monatlich, alle n Tage), **Ampel** (Futter: 6 h gelb, 8 h rot,
 10 h schwarz; Ruhezeit 22–10 Uhr meldet nichts – auch nicht nachträglich), Katzenklo-Zustand, Katzen-Status
-(„im Zimmer“, „im Flur“ …), **Protokoll „wer hat was gemacht“** (Eintragen, Ändern, Löschen – mit Übersicht und Verlauf), **Miau**-Benachrichtigung mit eigenem Ton, **Statusleiste** wie bei Wetter-Apps
+(„im Zimmer“, „im Flur“ …), **Miau**-Benachrichtigung mit eigenem Ton, **Statusleiste** wie bei Wetter-Apps
 (Android), Termine wie Impfungen unter „Demnächst“. Dazu **Chat** (Text, Fotos, Antworten, Gelesen-Häkchen),
 **Push-Benachrichtigungen** und **Updates direkt aus der App**.
 
@@ -31,6 +31,7 @@ Kontoname nirgends vorkommt – sonst schlägt der Build fehl.
 | `src/api.js` | gesamte API + Erinnerungen (`runReminders`) |
 | `src/care.js` | Pflege: Katzen, Aufgaben, Einträge, Ampel-Meldungen (`runCare`), Statusleiste, Miau |
 | `public/care.js` | Rechenregeln (fällig, Ampel, Ruhezeit, Katzenklo) – gemeinsam für Server und App |
+| `care_counts` (D1) | **nur im Backend:** wie oft wer welche Aufgabe eingetragen hat – nur ein Zähler pro Person und Aufgabe, ohne Zeitpunkt. Die App zeigt das nirgends an, es gibt auch keine API dafür. Ansehen: Cloudflare → D1 → `catnip-db` → `care_counts` |
 | `migrations/` | Datenbank-Änderungen für bestehende Installationen (`wrangler d1 execute catnip-db --remote --file …`) |
 | `src/time.js` | Zeitzone Europe/Berlin, Wiederholungen, Erinnerungszeitpunkte |
 | `src/fcm.js`, `src/webpush.js`, `src/push.js` | Push über Firebase (Android) und Web Push (iPhone/Browser) |

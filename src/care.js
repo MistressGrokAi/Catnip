@@ -36,35 +36,15 @@ async function getState(env, key) {
 }
 export const bumpRev = (env) => setState(env, "events_rev", Date.now().toString(36));
 
-// ---------- Protokoll: wer hat was gemacht ----------
-const logSnap = (l) => ({ at: localDateTime(Date.parse(l.at)), note: l.note || null, cats: l.cats || null, by: l.user_id });
-async function audit(env, me, action, o = {}) {
+// Wer welche Aufgabe wie oft erledigt hat: nur ein Zähler pro Person und Aufgabe – ohne Zeitpunkt.
+// Steht nur in der Datenbank (Tabelle care_counts), die App zeigt das nirgends an.
+async function countUp(env, me, taskId) {
   try {
-    await env.DB.prepare("INSERT INTO care_audit (id,at,user_id,action,task_id,log_id,cat_id,detail) VALUES (?,?,?,?,?,?,?,?)")
-      .bind(newId(), nowIso(), me ? me.id : "system", action, o.task_id || null, o.log_id || null, o.cat_id || null,
-        o.detail ? JSON.stringify(o.detail).slice(0, 2000) : null).run();
-  } catch (e) { console.log("Protokoll fehlgeschlagen:", e && e.message); }
+    await env.DB.prepare("INSERT INTO care_counts (user_id, task_id, n) VALUES (?,?,1) ON CONFLICT(user_id, task_id) DO UPDATE SET n = n + 1")
+      .bind(me.id, taskId).run();
+  } catch (e) { console.log("Zähler fehlgeschlagen:", e && e.message); }
 }
 
-/** Verlauf (neueste zuerst) */
-export async function auditList(env, url) {
-  const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit")) || 60));
-  const before = url.searchParams.get("before");
-  const sel = "SELECT a.*, t.name AS task_name, t.icon AS task_icon, c.name AS cat_name FROM care_audit a LEFT JOIN care_tasks t ON t.id=a.task_id LEFT JOIN cats c ON c.id=a.cat_id";
-  const q = before
-    ? env.DB.prepare(sel + " WHERE a.at < ? ORDER BY a.at DESC LIMIT ?").bind(before, limit)
-    : env.DB.prepare(sel + " ORDER BY a.at DESC LIMIT ?").bind(limit);
-  const rows = (await q.all()).results || [];
-  return { entries: rows.map((r) => ({ ...r, at_local: localDateTime(Date.parse(r.at)), detail: r.detail ? JSON.parse(r.detail) : null })), more: rows.length === limit };
-}
-
-/** Wer hat wie oft was gemacht (letzte n Tage, nach Tag der Ausführung) */
-export async function careStats(env, url) {
-  const days = Math.min(365, Math.max(1, Number(url.searchParams.get("days")) || 7));
-  const from = localDay(Date.now() - (days - 1) * 864e5);
-  const rows = (await env.DB.prepare("SELECT user_id, task_id, COUNT(*) AS n, MAX(at) AS last FROM care_logs WHERE day >= ? GROUP BY user_id, task_id").bind(from).all()).results || [];
-  return { days, from, rows };
-}
 
 // ---------- Grundausstattung ----------
 const FEED = { icon: "🍽️", times_per_day: 3, warn_h: 6, alarm_h: 8, critical_h: 10, quiet_start: "22:00", quiet_end: "10:00" };
@@ -107,8 +87,10 @@ async function seedCare(env, t, today) {
   if (!haveFeed) stmts.unshift(ins(newId() + "f", "Futter", FEED, 1));
   stmts.push(ins(newId() + "k", "Katzenklo", { icon: "🧹", kind: "litter", times_per_day: 0, warn_h: 24, alarm_h: 36, critical_h: 48, quiet_start: "22:00", quiet_end: "10:00" }, 1, 1));
   // Alte Striche als Einträge übernehmen (heute: echte Uhrzeit, sonst 12:00 an dem Tag)
-  stmts.push(env.DB.prepare(`INSERT OR IGNORE INTO care_logs (id,task_id,at,day,user_id,note,cats,created_at,updated_at)
-      SELECT id, item_id, created_at, day, user_id, NULL, NULL, created_at, created_at FROM tracker_marks`));
+  stmts.push(env.DB.prepare(`INSERT OR IGNORE INTO care_logs (id,task_id,at,day,note,cats,created_at,updated_at)
+      SELECT id, item_id, created_at, day, NULL, NULL, created_at, created_at FROM tracker_marks`));
+  stmts.push(env.DB.prepare(`INSERT OR IGNORE INTO care_counts (user_id, task_id, n)
+      SELECT user_id, item_id, COUNT(*) FROM tracker_marks GROUP BY user_id, item_id`));
   const cats = await env.DB.prepare("SELECT COUNT(*) AS n FROM cats").first();
   if (!cats || !cats.n) stmts.push(env.DB.prepare("INSERT INTO cats (id,name,emoji,color,sort,active,created_at) VALUES (?,?,?,?,0,1,?)").bind(newId() + "c", "Feline", "🐈", "#e8913a", t));
   await env.DB.batch(stmts);
@@ -131,12 +113,12 @@ export async function careTasks(env, all = false) {
   return (await env.DB.prepare("SELECT * FROM care_tasks" + (all ? "" : " WHERE active=1") + " ORDER BY sort, created_at").all()).results || [];
 }
 async function catsList(env) {
-  return (await env.DB.prepare("SELECT id, name, emoji, color, status_text, status_by, status_at, sort FROM cats WHERE active=1 ORDER BY sort, created_at").all()).results || [];
+  return (await env.DB.prepare("SELECT id, name, emoji, color, status_text, status_at, sort FROM cats WHERE active=1 ORDER BY sort, created_at").all()).results || [];
 }
 function shapeLog(l) {
   return {
     id: l.id, task_id: l.task_id, at: l.at, at_local: localDateTime(Date.parse(l.at)), day: l.day,
-    user_id: l.user_id, updated_by: l.updated_by || null, note: l.note, cats: l.cats ? String(l.cats).split(",").filter(Boolean) : [], updated_at: l.updated_at,
+    note: l.note, cats: l.cats ? String(l.cats).split(",").filter(Boolean) : [], updated_at: l.updated_at,
   };
 }
 function shapeTask(t, day) {
@@ -231,16 +213,16 @@ export async function addLog(request, env, me, after) {
   if (n && n.n >= 30) throw bad("Genug Einträge für diesen Tag 🙂");
   const cats = (await validCats(env, b.cats)) || null;
   const id = newId(), t = nowIso();
-  await env.DB.prepare("INSERT INTO care_logs (id,task_id,at,day,user_id,note,cats,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)")
-    .bind(id, task.id, new Date(ms).toISOString(), day, me.id, clip(b.note, 500), cats, t, t).run();
-  await audit(env, me, "log_add", { task_id: task.id, log_id: id, detail: logSnap({ at: new Date(ms).toISOString(), note: clip(b.note, 500), cats, user_id: me.id }) });
+  await env.DB.prepare("INSERT INTO care_logs (id,task_id,at,day,note,cats,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)")
+    .bind(id, task.id, new Date(ms).toISOString(), day, clip(b.note, 500), cats, t, t).run();
+  await countUp(env, me, task.id);
   await refreshTask(env, task.id);
   await bumpRev(env);
   after();
   return { log: shapeLog(await env.DB.prepare("SELECT * FROM care_logs WHERE id=?").bind(id).first()) };
 }
 
-export async function editLog(request, env, me, id, after) {
+export async function editLog(request, env, id, after) {
   const b = await request.json().catch(() => { throw bad("ungültiges JSON"); });
   const l = await env.DB.prepare("SELECT * FROM care_logs WHERE id=?").bind(id).first();
   if (!l) throw Object.assign(new Error("Eintrag nicht gefunden"), { status: 404 });
@@ -248,24 +230,17 @@ export async function editLog(request, env, me, id, after) {
   const at = ms != null ? new Date(ms).toISOString() : l.at;
   const cats = b.cats !== undefined ? await validCats(env, b.cats) : l.cats;
   const note = b.note !== undefined ? clip(b.note, 500) : l.note;
-  await env.DB.prepare("UPDATE care_logs SET at=?, day=?, note=?, cats=?, updated_at=?, updated_by=? WHERE id=?")
-    .bind(at, localDay(Date.parse(at)), note, cats || null, nowIso(), me.id, id).run();
-  // Nur geänderte Felder protokollieren
-  const before = logSnap(l), after_ = logSnap({ at, note, cats: cats || null, user_id: l.user_id });
-  const diff = {};
-  for (const k of ["at", "note", "cats"]) if (before[k] !== after_[k]) diff[k] = [before[k], after_[k]];
-  if (Object.keys(diff).length) await audit(env, me, "log_edit", { task_id: l.task_id, log_id: id, detail: { by: l.user_id, changed: diff } });
+  await env.DB.prepare("UPDATE care_logs SET at=?, day=?, note=?, cats=?, updated_at=? WHERE id=?")
+    .bind(at, localDay(Date.parse(at)), note, cats || null, nowIso(), id).run();
   await refreshTask(env, l.task_id);
   await bumpRev(env);
   after();
   return { log: shapeLog(await env.DB.prepare("SELECT * FROM care_logs WHERE id=?").bind(id).first()) };
 }
 
-export async function deleteLog(env, me, id, after) {
-  const l = await env.DB.prepare("SELECT * FROM care_logs WHERE id=?").bind(id).first();
+export async function deleteLog(env, id, after) {
+  const l = await env.DB.prepare("SELECT task_id FROM care_logs WHERE id=?").bind(id).first();
   if (!l) return { ok: true };
-  // Der gelöschte Eintrag bleibt im Protokoll erhalten (wer ihn gemacht hat und wer ihn gelöscht hat)
-  await audit(env, me, "log_delete", { task_id: l.task_id, log_id: id, detail: logSnap(l) });
   await env.DB.prepare("DELETE FROM care_logs WHERE id=?").bind(id).run();
   await refreshTask(env, l.task_id);
   await bumpRev(env);
@@ -274,11 +249,11 @@ export async function deleteLog(env, me, id, after) {
 }
 
 /** Letzten Eintrag eines Tages entfernen (Minus im Wochenplaner). */
-export async function removeLastLog(env, me, taskId, day, after) {
+export async function removeLastLog(env, taskId, day, after) {
   if (!DAY_RE.test(String(day || ""))) throw bad("Tag fehlt");
   const last = await env.DB.prepare("SELECT id FROM care_logs WHERE day=? AND task_id=? ORDER BY at DESC LIMIT 1").bind(day, String(taskId || "")).first();
   if (!last) return { ok: true, removed: 0 };
-  await deleteLog(env, me, last.id, after);
+  await deleteLog(env, last.id, after);
   return { ok: true, removed: 1 };
 }
 
@@ -286,11 +261,11 @@ export async function removeLastLog(env, me, taskId, day, after) {
 export async function weekCare(env, start, end) {
   const [tasks, logs] = await Promise.all([
     careTasks(env),
-    env.DB.prepare("SELECT id, task_id, day, user_id, at, created_at FROM care_logs WHERE day BETWEEN ? AND ? ORDER BY at").bind(start, end).all(),
+    env.DB.prepare("SELECT id, task_id, day, at FROM care_logs WHERE day BETWEEN ? AND ? ORDER BY at").bind(start, end).all(),
   ]);
   return {
     items: tasks.map((t) => ({ id: t.id, name: t.name, icon: t.icon, sort: t.sort })),
-    marks: (logs.results || []).map((l) => ({ id: l.id, item_id: l.task_id, day: l.day, user_id: l.user_id, created_at: l.at })),
+    marks: (logs.results || []).map((l) => ({ id: l.id, item_id: l.task_id, day: l.day, created_at: l.at })),
   };
 }
 
@@ -326,7 +301,7 @@ function taskInput(b, ex) {
   return o;
 }
 
-export async function saveTask(request, env, me, id) {
+export async function saveTask(request, env, id) {
   const b = await request.json().catch(() => { throw bad("ungültiges JSON"); });
   let ex = null;
   if (id) {
@@ -341,11 +316,7 @@ export async function saveTask(request, env, me, id) {
     await env.DB.prepare(`INSERT INTO care_tasks (id,name,icon,kind,times_per_day,recurrence,interval_n,weekdays,start_date,warn_h,alarm_h,critical_h,quiet_start,quiet_end,sort,active,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)`)
       .bind(id, v.name, v.icon, v.kind, v.times_per_day, v.recurrence, v.interval_n, v.weekdays, v.start_date, v.warn_h, v.alarm_h, v.critical_h, v.quiet_start, v.quiet_end, (max.s || 0) + 1, t, t).run();
-    await audit(env, me, "task_add", { task_id: id, detail: v });
   } else {
-    const diff = {};
-    for (const k of Object.keys(v)) if (String(v[k] ?? "") !== String(ex[k] ?? "")) diff[k] = [ex[k] ?? null, v[k] ?? null];
-    if (Object.keys(diff).length) await audit(env, me, "task_edit", { task_id: id, detail: { name: v.name, changed: diff } });
     await env.DB.prepare(`UPDATE care_tasks SET name=?,icon=?,kind=?,times_per_day=?,recurrence=?,interval_n=?,weekdays=?,start_date=?,warn_h=?,alarm_h=?,critical_h=?,quiet_start=?,quiet_end=?,updated_at=? WHERE id=?`)
       .bind(v.name, v.icon, v.kind, v.times_per_day, v.recurrence, v.interval_n, v.weekdays, v.start_date, v.warn_h, v.alarm_h, v.critical_h, v.quiet_start, v.quiet_end, t, id).run();
     if (b.sort !== undefined) await env.DB.prepare("UPDATE care_tasks SET sort=? WHERE id=?").bind(Number(b.sort) || 0, id).run();
@@ -362,39 +333,34 @@ export async function saveTask(request, env, me, id) {
   return { task: shapeTask(await env.DB.prepare("SELECT * FROM care_tasks WHERE id=?").bind(id).first(), localDay(Date.now())) };
 }
 
-export async function deleteTask(env, me, id) {
+export async function deleteTask(env, id) {
   // Nur ausblenden – Einträge bleiben erhalten
-  const ex = await env.DB.prepare("SELECT name FROM care_tasks WHERE id=?").bind(id).first();
-  if (ex) await audit(env, me, "task_delete", { task_id: id, detail: { name: ex.name } });
   await env.DB.prepare("UPDATE care_tasks SET active=0, updated_at=? WHERE id=?").bind(nowIso(), id).run();
   await bumpRev(env);
   return { ok: true };
 }
 
-export async function renameTask(env, me, id, name) {
+export async function renameTask(env, id, name) {
   name = clip(name, 40);
   if (!name) throw bad("Name fehlt");
-  const ex = await env.DB.prepare("SELECT name FROM care_tasks WHERE id=?").bind(id).first();
-  if (ex && ex.name !== name) await audit(env, me, "task_edit", { task_id: id, detail: { name, changed: { name: [ex.name, name] } } });
   await env.DB.prepare("UPDATE care_tasks SET name=?, updated_at=? WHERE id=?").bind(name, nowIso(), id).run();
   await bumpRev(env);
   return { ok: true };
 }
 
-export async function quickTask(env, me, name) {
+export async function quickTask(env, name) {
   name = clip(name, 40);
   if (!name) throw bad("Name fehlt");
   const max = await env.DB.prepare("SELECT COALESCE(MAX(sort),0) AS s FROM care_tasks").first();
   const id = newId(), t = nowIso();
   await env.DB.prepare(`INSERT INTO care_tasks (id,name,icon,kind,times_per_day,recurrence,interval_n,start_date,sort,active,created_at,updated_at)
     VALUES (?,?,NULL,'task',1,'daily',1,?,?,1,?,?)`).bind(id, name, localDay(Date.now()), (max.s || 0) + 1, t, t).run();
-  await audit(env, me, "task_add", { task_id: id, detail: { name } });
   await bumpRev(env);
   return { item: { id, name } };
 }
 
 // ---------- Katzen ----------
-export async function saveCat(request, env, me, id, after) {
+export async function saveCat(request, env, id, after) {
   const b = await request.json().catch(() => { throw bad("ungültiges JSON"); });
   const t = nowIso();
   if (!id) {
@@ -404,7 +370,6 @@ export async function saveCat(request, env, me, id, after) {
     id = newId();
     await env.DB.prepare("INSERT INTO cats (id,name,emoji,color,sort,active,created_at) VALUES (?,?,?,?,?,1,?)")
       .bind(id, name, clip(b.emoji, 16) || "🐈", /^#[0-9a-fA-F]{6}$/.test(b.color || "") ? b.color : null, (max.s || 0) + 1, t).run();
-    await audit(env, me, "cat_add", { cat_id: id, detail: { name } });
   } else {
     const c = await env.DB.prepare("SELECT * FROM cats WHERE id=?").bind(id).first();
     if (!c) throw Object.assign(new Error("Katze nicht gefunden"), { status: 404 });
@@ -412,21 +377,17 @@ export async function saveCat(request, env, me, id, after) {
     if (!name) throw bad("Name fehlt");
     const emoji = b.emoji !== undefined ? clip(b.emoji, 16) || "🐈" : c.emoji;
     const color = b.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(b.color || "") ? b.color : c.color;
-    let st = c.status_text, sby = c.status_by, sat = c.status_at;
-    if (b.status_text !== undefined) { st = clip(b.status_text, 60); sby = me.id; sat = t; }
-    await env.DB.prepare("UPDATE cats SET name=?, emoji=?, color=?, status_text=?, status_by=?, status_at=? WHERE id=?")
-      .bind(name, emoji, color, st, sby, sat, id).run();
-    if (b.status_text !== undefined) await audit(env, me, "cat_status", { cat_id: id, detail: { name, status: [c.status_text || null, st || null] } });
-    if (name !== c.name || emoji !== c.emoji) await audit(env, me, "cat_edit", { cat_id: id, detail: { name: [c.name, name], emoji: [c.emoji, emoji] } });
+    let st = c.status_text, sat = c.status_at;
+    if (b.status_text !== undefined) { st = clip(b.status_text, 60); sat = t; }
+    await env.DB.prepare("UPDATE cats SET name=?, emoji=?, color=?, status_text=?, status_at=? WHERE id=?")
+      .bind(name, emoji, color, st, sat, id).run();
   }
   await bumpRev(env);
   after();
-  return { cat: await env.DB.prepare("SELECT id, name, emoji, color, status_text, status_by, status_at, sort FROM cats WHERE id=?").bind(id).first() };
+  return { cat: await env.DB.prepare("SELECT id, name, emoji, color, status_text, status_at, sort FROM cats WHERE id=?").bind(id).first() };
 }
 
-export async function deleteCat(env, me, id, after) {
-  const c = await env.DB.prepare("SELECT name FROM cats WHERE id=?").bind(id).first();
-  if (c) await audit(env, me, "cat_delete", { cat_id: id, detail: { name: c.name } });
+export async function deleteCat(env, id, after) {
   await env.DB.prepare("UPDATE cats SET active=0 WHERE id=?").bind(id).run();
   await bumpRev(env);
   after();

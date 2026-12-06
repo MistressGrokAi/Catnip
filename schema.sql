@@ -107,7 +107,6 @@ CREATE TABLE IF NOT EXISTS cats (
   emoji TEXT,
   color TEXT,
   status_text TEXT,               -- z. B. "im Zimmer", "im Flur"
-  status_by TEXT,
   status_at TEXT,
   sort INTEGER DEFAULT 0,
   active INTEGER DEFAULT 1,
@@ -142,25 +141,18 @@ CREATE TABLE IF NOT EXISTS care_logs (
   task_id TEXT NOT NULL,
   at TEXT NOT NULL,                  -- wann erledigt (UTC)
   day TEXT NOT NULL,                 -- 'YYYY-MM-DD' (Ortszeit)
-  user_id TEXT NOT NULL,
   note TEXT,
   cats TEXT,                         -- Katzen-IDs, kommagetrennt (+Feline)
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  updated_by TEXT                    -- wer zuletzt geändert hat
+  updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_care_logs_day ON care_logs(day);
 CREATE INDEX IF NOT EXISTS idx_care_logs_task_at ON care_logs(task_id, at);
 
--- Protokoll: wer hat was gemacht (eintragen, ändern, löschen, Status, Aufgaben)
-CREATE TABLE IF NOT EXISTS care_audit (
-  id TEXT PRIMARY KEY,
-  at TEXT NOT NULL,                  -- wann (UTC)
-  user_id TEXT NOT NULL,             -- wer
-  action TEXT NOT NULL,              -- log_add | log_edit | log_delete | cat_status | cat_add | cat_edit | cat_delete | task_add | task_edit | task_delete
-  task_id TEXT,
-  log_id TEXT,
-  cat_id TEXT,
-  detail TEXT                        -- JSON: vorher/nachher bzw. gelöschter Eintrag
+-- Wer welche Aufgabe wie oft erledigt hat: nur ein Zähler (ohne Zeitpunkt), nur im Backend
+CREATE TABLE IF NOT EXISTS care_counts (
+  user_id TEXT NOT NULL,
+  task_id TEXT NOT NULL,
+  n INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, task_id)
 );
-CREATE INDEX IF NOT EXISTS idx_care_audit_at ON care_audit(at);
