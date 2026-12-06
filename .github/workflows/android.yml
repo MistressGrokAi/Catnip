@@ -1,11 +1,11 @@
 name: Android-APK bauen
 
+# Die Oberfläche (public/) kommt live vom Server – dafür braucht es keine neue APK.
 on:
   workflow_dispatch: {}
   push:
     branches: ["main", "ccr-**"]
     paths:
-      - "public/**"
       - "scripts/**"
       - "capacitor.config.json"
       - "package.json"

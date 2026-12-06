@@ -167,10 +167,10 @@ main { flex: 1; min-height: 0; position: relative; }
 .msg.flash .bubble { outline: 3px solid var(--green); }
 
 /* Kalender */
-.cal-head { flex-wrap: wrap; }
-.cal-title { font-weight: 700; font-size: 17px; flex: 1; text-align: left; padding: 6px 4px; }
+.cal-head { flex-wrap: nowrap; gap: 2px; padding: 8px 8px; }
+.cal-title { font-weight: 700; font-size: 15px; flex: 1; text-align: left; padding: 6px 4px; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .seg { display: inline-flex; background: var(--bg3); border-radius: 10px; padding: 2px; }
-.seg-btn { padding: 5px 10px; border-radius: 8px; font-size: 14px; color: var(--muted); }
+.seg-btn { padding: 5px 8px; border-radius: 8px; font-size: 14px; color: var(--muted); }
 .seg-btn.active { background: var(--bg2); color: var(--fg); font-weight: 600; box-shadow: var(--shadow); }
 #cal-month, #cal-list { overflow-y: auto; flex: 1; padding-bottom: 90px; }
 .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; padding: 0 6px; }
@@ -258,3 +258,70 @@ main { flex: 1; min-height: 0; position: relative; }
 }
 .bubble a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .msg:not(.mine) .bubble a { color: var(--accent); }
+
+/* ---------- Wochenplaner (im Stil des Papier-Planers) ---------- */
+:root {
+  --d0: #f6cdb9; --d0h: #eba98c;   /* Montag: Pfirsich */
+  --d1: #f8d6ad; --d1h: #f0b878;   /* Dienstag: Orange */
+  --d2: #f7e7a8; --d2h: #ead27a;   /* Mittwoch: Gelb */
+  --d3: #dfe9bc; --d3h: #c3d78f;   /* Donnerstag: Hellgrün */
+  --d4: #cbe0d1; --d4h: #a5c8b0;   /* Freitag: Salbei */
+  --d5: #c9d4e0; --d5h: #a3b5ca;   /* Samstag: Graublau */
+  --d6: #dbd0e5; --d6h: #bfaed2;   /* Sonntag: Lavendel */
+  --paper-ink: #3a3340;
+}
+#cal-week { overflow-y: auto; flex: 1; padding: 10px 10px 96px; }
+.week-day {
+  --c: var(--d0); --h: var(--d0h);
+  background: var(--c); border-radius: 14px; margin-bottom: 10px; overflow: hidden; color: var(--paper-ink);
+  box-shadow: var(--shadow);
+}
+.week-day.today { outline: 3px solid var(--accent); outline-offset: 1px; }
+.week-day .wd-head {
+  background: var(--h); display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 12px;
+}
+.wd-name { font-size: 12px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
+.wd-date { font-family: "Segoe Print", "Bradley Hand", "Comic Sans MS", "Chalkboard SE", cursive; font-size: 17px; }
+.wd-add { margin-left: auto; width: 32px; height: 32px; border-radius: 50%; background: rgba(255, 255, 255, .45); font-size: 20px; color: var(--paper-ink); }
+.wd-events { padding: 4px 12px 0; }
+.wd-ev { display: flex; gap: 8px; align-items: baseline; width: 100%; text-align: left; padding: 4px 0; font-size: 15px; color: var(--paper-ink); }
+.wd-ev .tm { font-size: 13px; opacity: .75; min-width: 42px; }
+.wd-ev .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; align-self: center; }
+.wd-rows { padding: 2px 6px 6px; }
+.tally-row {
+  display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 4px 0 6px;
+  border-bottom: 1px solid rgba(58, 51, 64, .14);
+}
+.tally-row:last-child { border-bottom: 0; }
+.tally-tap { flex: 1; display: flex; align-items: center; gap: 10px; min-height: 40px; text-align: left; color: var(--paper-ink); }
+.tally-label { font-family: "Segoe Print", "Bradley Hand", "Comic Sans MS", "Chalkboard SE", cursive; font-size: 16px; min-width: 64px; }
+.tally { display: inline-flex; gap: 9px; flex-wrap: wrap; align-items: center; }
+.tally-group { position: relative; display: inline-flex; gap: 4px; height: 22px; align-items: stretch; }
+.tally-group i { width: 2.5px; border-radius: 2px; background: var(--paper-ink); display: block; transform: rotate(3deg); }
+.tally-group i:nth-child(2n) { transform: rotate(-2deg); height: 95%; align-self: flex-end; }
+.tally-group.five::after {
+  content: ""; position: absolute; left: -4px; right: -4px; top: 50%; height: 2.5px; border-radius: 2px;
+  background: var(--strike, var(--paper-ink)); transform: rotate(-28deg);
+}
+.tally-minus { width: 30px; height: 30px; border-radius: 50%; font-size: 18px; color: var(--paper-ink); opacity: .55; }
+.tally-minus:active { opacity: 1; background: rgba(255, 255, 255, .5); }
+.week-lists { margin-top: 4px; }
+.wl { background: var(--bg2); border-radius: 14px; padding: 10px 12px; margin-bottom: 10px; box-shadow: var(--shadow); }
+.wl h4 { margin: 2px 0 6px; font-size: 12px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.wl-item { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+.wl-item input { width: 20px; height: 20px; accent-color: var(--accent); flex: none; }
+.wl-item span { flex: 1; overflow-wrap: anywhere; }
+.wl-item.done span { text-decoration: line-through; color: var(--muted); }
+.wl-item .x { opacity: .45; font-size: 15px; width: 28px; height: 28px; }
+.wl-add { display: flex; gap: 6px; margin-top: 6px; }
+.wl-add input { flex: 1; padding: 8px 10px; border-radius: 10px; border: 1.5px solid var(--line); background: var(--bg); }
+.week-edit-rows { display: block; margin: 4px auto 0; }
+@media (prefers-color-scheme: dark) {
+  :root { --paper-ink: #f1ebe4; }
+  /* Im Dunkeln: Tagesfarbe als zarte Tönung auf dunklem Grund */
+  .week-day { background: color-mix(in srgb, var(--c) 20%, var(--bg2)); }
+  .week-day .wd-head { background: color-mix(in srgb, var(--h) 48%, var(--bg2)); }
+  .wd-add { background: rgba(255, 255, 255, .12); }
+  .tally-row { border-bottom-color: rgba(255, 255, 255, .1); }
+}
+.cal-head .icon-btn { width: 34px; }

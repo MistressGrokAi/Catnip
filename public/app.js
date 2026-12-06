@@ -19,7 +19,7 @@
     replyTo: null,
     editId: null,
     moreOlder: true,
-    cal: { y: 0, m: 0, sel: null, mode: "month", events: [], list: [] },
+    cal: { y: 0, m: 0, sel: null, mode: localStorage.getItem("catnip_calmode") || "week", events: [], list: [], week: null, wk: null, wkEvents: [] },
     push: { fcm: false, webpush: false, vapid: null },
     syncing: false,
     timer: null,
@@ -61,6 +61,7 @@
   const todayKey = () => dayKey(new Date());
   function keyToUtcDate(k) { const [y, m, d] = k.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d)); }
   function addDays(k, n) { const d = keyToUtcDate(k); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+  function mondayOf(k) { return addDays(k, -((keyToUtcDate(k).getUTCDay() + 6) % 7)); }
   function dayLabel(k) {
     const t = todayKey();
     if (k === t) return "Heute";
@@ -107,7 +108,7 @@
     $("login").hidden = true;
     $("app").hidden = false;
     const t = todayKey();
-    S.cal.y = Number(t.slice(0, 4)); S.cal.m = Number(t.slice(5, 7)); S.cal.sel = t;
+    S.cal.y = Number(t.slice(0, 4)); S.cal.m = Number(t.slice(5, 7)); S.cal.sel = t; S.cal.week = mondayOf(t);
     restoreDraft();
     const params = new URLSearchParams(location.search);
     showTab(params.get("tab") || localStorage.getItem("catnip_tab") || "chat");
@@ -462,7 +463,11 @@
   async function loadCalendar() {
     renderCalendar();
     try {
-      if (S.cal.mode === "month") {
+      if (S.cal.mode === "week") {
+        const st = S.cal.week;
+        const [wk, ev] = await Promise.all([api("/api/week?start=" + st), api("/api/events?from=" + st + "&to=" + addDays(st, 7))]);
+        S.cal.wk = wk; S.cal.wkEvents = ev.events;
+      } else if (S.cal.mode === "month") {
         const r = monthRange();
         const d = await api("/api/events?from=" + r.start + "&to=" + r.end);
         S.cal.events = d.events;
@@ -477,11 +482,14 @@
   function eventsOnDay(list, k) { return list.filter((e) => e.day <= k && e.end_day >= k && !(e.end_day === k && e.day !== k && !e.all_day && e.end_local.slice(11) === "00:00")); }
 
   function renderCalendar() {
+    $("cal-week").hidden = S.cal.mode !== "week";
     $("cal-month").hidden = S.cal.mode !== "month";
     $("cal-list").hidden = S.cal.mode !== "list";
+    $("cal-mode-week").classList.toggle("active", S.cal.mode === "week");
     $("cal-mode-month").classList.toggle("active", S.cal.mode === "month");
     $("cal-mode-list").classList.toggle("active", S.cal.mode === "list");
-    $("cal-prev").style.visibility = $("cal-next").style.visibility = S.cal.mode === "month" ? "visible" : "hidden";
+    $("cal-prev").style.visibility = $("cal-next").style.visibility = S.cal.mode === "list" ? "hidden" : "visible";
+    if (S.cal.mode === "week") { renderWeek(); return; }
     if (S.cal.mode === "list") {
       $("cal-title").textContent = "Demnächst";
       renderList();
@@ -562,11 +570,18 @@
     if (S.cal.sel.slice(0, 7) === todayKey().slice(0, 7)) S.cal.sel = todayKey();
     loadCalendar();
   }
-  $("cal-prev").addEventListener("click", () => shiftMonth(-1));
-  $("cal-next").addEventListener("click", () => shiftMonth(1));
-  $("cal-title").addEventListener("click", () => { const t = todayKey(); openDay(t); loadCalendar(); });
-  $("cal-mode-month").addEventListener("click", () => { S.cal.mode = "month"; loadCalendar(); });
-  $("cal-mode-list").addEventListener("click", () => { S.cal.mode = "list"; loadCalendar(); });
+  function shiftWeek(n) { S.cal.week = addDays(S.cal.week, 7 * n); S.cal.wk = null; loadCalendar(); }
+  $("cal-prev").addEventListener("click", () => (S.cal.mode === "week" ? shiftWeek(-1) : shiftMonth(-1)));
+  $("cal-next").addEventListener("click", () => (S.cal.mode === "week" ? shiftWeek(1) : shiftMonth(1)));
+  $("cal-title").addEventListener("click", () => {
+    const t = todayKey();
+    if (S.cal.mode === "week") { S.cal.week = mondayOf(t); loadCalendar(); return; }
+    openDay(t); loadCalendar();
+  });
+  function setMode(m) { S.cal.mode = m; localStorage.setItem("catnip_calmode", m); loadCalendar(); }
+  $("cal-mode-week").addEventListener("click", () => setMode("week"));
+  $("cal-mode-month").addEventListener("click", () => setMode("month"));
+  $("cal-mode-list").addEventListener("click", () => setMode("list"));
   // Wischen im Monat
   (function () {
     let x0 = null, y0 = null;
@@ -581,7 +596,7 @@
   })();
 
   function findEvent(eventId) {
-    return S.cal.events.concat(S.cal.list).find((e) => e.event_id === eventId);
+    return S.cal.events.concat(S.cal.list, S.cal.wkEvents).find((e) => e.event_id === eventId);
   }
   document.addEventListener("click", (e) => {
     const b = e.target.closest(".ev[data-ev]");
@@ -593,7 +608,8 @@
 
   function eventForm(ev) {
     const isNew = !ev;
-    const day = S.cal.mode === "month" ? S.cal.sel : todayKey();
+    const day = S.cal.formDay || (S.cal.mode === "month" ? S.cal.sel : todayKey());
+    S.cal.formDay = null;
     const start = ev ? ev.series_start_local : day + "T" + nextHalfHour();
     const end = ev ? ev.series_end_local : null;
     const allDay = ev ? ev.all_day : false;
@@ -656,6 +672,7 @@
             closeSheet();
             toast(isNew ? "Termin angelegt ✓" : "Gespeichert ✓");
             if (S.cal.mode === "month") { S.cal.sel = body.start.slice(0, 10); S.cal.y = Number(S.cal.sel.slice(0, 4)); S.cal.m = Number(S.cal.sel.slice(5, 7)); }
+            if (S.cal.mode === "week") S.cal.week = mondayOf(body.start.slice(0, 10));
             loadCalendar();
           } catch (err) { toast(err.message); }
         });
@@ -674,6 +691,142 @@
     let h = p[0], m = p[1] < 30 ? 30 : 0;
     if (m === 0) h = (h + 1) % 24;
     return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0");
+  }
+
+  // ---------- Wochenplaner ----------
+  const WD_NAMES = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
+  const WL_KINDS = [["goal", "Wochenziele"], ["task", "Wichtige Aufgaben diese Woche"], ["call", "Anrufe & Mails"]];
+  const fmtDM = (k) => Number(k.slice(8)) + "." + Number(k.slice(5, 7)) + ".";
+
+  function tallyHtml(marks) {
+    let html = '<span class="tally">';
+    for (let g = 0; g < marks.length; g += 5) {
+      const grp = marks.slice(g, g + 5);
+      const five = grp.length === 5;
+      const bars = (five ? grp.slice(0, 4) : grp).map((m) => '<i style="background:' + esc(colorOf(m.user_id)) + '"></i>').join("");
+      html += '<span class="tally-group' + (five ? " five" : "") + '"' + (five ? ' style="--strike:' + esc(colorOf(grp[4].user_id)) + '"' : "") + ">" + bars + "</span>";
+    }
+    return html + "</span>";
+  }
+
+  function renderWeek() {
+    const st = S.cal.week, en = addDays(st, 6);
+    const sameMonth = st.slice(5, 7) === en.slice(5, 7);
+    $("cal-title").textContent = (sameMonth ? Number(st.slice(8)) + "." : fmtDM(st)) + "–" + fmtDM(en) + (st.slice(0, 4) !== todayKey().slice(0, 4) ? st.slice(0, 4) : "");
+    const wk = S.cal.wk;
+    if (!wk || wk.start !== st) { $("cal-week").innerHTML = '<div class="ev-empty" style="padding:20px">Lädt …</div>'; return; }
+    const t = todayKey();
+    let html = "";
+    for (let i = 0; i < 7; i++) {
+      const k = addDays(st, i);
+      const evs = eventsOnDay(S.cal.wkEvents, k);
+      html += '<div class="week-day' + (k === t ? " today" : "") + '" style="--c:var(--d' + i + ");--h:var(--d" + i + 'h)" data-day="' + k + '">' +
+        '<div class="wd-head"><span class="wd-name">' + WD_NAMES[i] + '</span><span class="wd-date">' + fmtDM(k) + "</span>" +
+        '<button class="wd-add" data-addev="' + k + '" aria-label="Termin am ' + fmtDM(k) + ' hinzufügen">＋</button></div>';
+      if (evs.length) {
+        html += '<div class="wd-events">' + evs.map((e) => '<button class="wd-ev" data-ev="' + esc(e.event_id) + '"><span class="dot" style="background:' +
+          esc(e.for_user ? colorOf(e.for_user) : colorOf(e.created_by)) + '"></span><span class="tm">' + (e.all_day ? "" : esc(e.start_local.slice(11))) +
+          "</span><span>" + esc(e.title) + "</span></button>").join("") + "</div>";
+      }
+      html += '<div class="wd-rows">';
+      for (const it of wk.items) {
+        const marks = wk.marks.filter((m) => m.day === k && m.item_id === it.id);
+        html += '<div class="tally-row"><button class="tally-tap" data-mark="' + esc(it.id) + '" data-day="' + k + '" aria-label="' + esc(it.name) + ': Strich hinzufügen">' +
+          '<span class="tally-label">' + esc(it.name) + ":</span>" + tallyHtml(marks) + "</button>" +
+          (marks.length ? '<button class="tally-minus" data-unmark="' + esc(it.id) + '" data-day="' + k + '" aria-label="Strich entfernen">−</button>' : "") + "</div>";
+      }
+      html += "</div></div>";
+    }
+    html += '<div class="week-lists">';
+    for (const [kind, label] of WL_KINDS) {
+      const items = wk.notes.filter((n) => n.kind === kind);
+      html += '<div class="wl"><h4>' + label + "</h4>" + items.map((n) =>
+        '<label class="wl-item' + (n.done ? " done" : "") + '"><input type="checkbox" data-wl="' + esc(n.id) + '"' + (n.done ? " checked" : "") + " /><span>" + esc(n.text) +
+        '</span><button class="x icon-btn" data-wldel="' + esc(n.id) + '" aria-label="Löschen">✕</button></label>').join("") +
+        '<form class="wl-add" data-kind="' + kind + '"><input type="text" maxlength="300" placeholder="Hinzufügen …" /><button class="ghost small" type="submit">＋</button></form></div>';
+    }
+    html += '</div><button class="ghost small week-edit-rows" id="edit-rows">Strichlisten-Zeilen bearbeiten</button>';
+    // Angefangene Eingaben beim Neuzeichnen (z. B. durch den Abgleich) nicht verlieren
+    const box = $("cal-week");
+    const keep = {};
+    let focusKind = null;
+    box.querySelectorAll("form[data-kind] input").forEach((inp) => {
+      const k = inp.closest("form").dataset.kind;
+      if (inp.value) keep[k] = inp.value;
+      if (document.activeElement === inp) focusKind = k;
+    });
+    const scroll = box.scrollTop;
+    box.innerHTML = html;
+    box.scrollTop = scroll;
+    for (const [k, v] of Object.entries(keep)) { const inp = box.querySelector('form[data-kind="' + k + '"] input'); if (inp) inp.value = v; }
+    if (focusKind) { const inp = box.querySelector('form[data-kind="' + focusKind + '"] input'); if (inp) inp.focus(); }
+  }
+
+  async function weekAction(fn) {
+    try { await fn(); } catch (e) { toast(e.message); }
+    try { S.cal.wk = await api("/api/week?start=" + S.cal.week); renderWeek(); } catch {}
+  }
+
+  $("cal-week").addEventListener("click", (e) => {
+    const add = e.target.closest("[data-addev]");
+    if (add) { S.cal.formDay = add.dataset.addev; eventForm(null); return; }
+    const mk = e.target.closest("[data-mark]");
+    if (mk) {
+      const body = JSON.stringify({ item_id: mk.dataset.mark, day: mk.dataset.day });
+      // sofort anzeigen, dann speichern
+      S.cal.wk.marks.push({ id: "tmp", item_id: mk.dataset.mark, day: mk.dataset.day, user_id: S.me.id });
+      renderWeek();
+      if (navigator.vibrate) navigator.vibrate(15);
+      weekAction(() => api("/api/tracker/marks", { method: "POST", body }));
+      return;
+    }
+    const um = e.target.closest("[data-unmark]");
+    if (um) { weekAction(() => api("/api/tracker/marks", { method: "DELETE", body: JSON.stringify({ item_id: um.dataset.unmark, day: um.dataset.day }) })); return; }
+    const del = e.target.closest("[data-wldel]");
+    if (del) { e.preventDefault(); weekAction(() => api("/api/week/items/" + del.dataset.wldel, { method: "DELETE" })); return; }
+    if (e.target.closest("#edit-rows")) editRows();
+  });
+  $("cal-week").addEventListener("change", (e) => {
+    const cb = e.target.closest("[data-wl]");
+    if (cb) weekAction(() => api("/api/week/items/" + cb.dataset.wl, { method: "PATCH", body: JSON.stringify({ done: cb.checked }) }));
+  });
+  $("cal-week").addEventListener("submit", (e) => {
+    const f = e.target.closest("form[data-kind]");
+    if (!f) return;
+    e.preventDefault();
+    const inp = f.querySelector("input");
+    const text = inp.value.trim();
+    if (!text) return;
+    inp.value = "";
+    weekAction(() => api("/api/week/items", { method: "POST", body: JSON.stringify({ week: S.cal.week, kind: f.dataset.kind, text }) }));
+  });
+
+  function editRows() {
+    const items = (S.cal.wk && S.cal.wk.items) || [];
+    openSheet("<h3>Strichlisten-Zeilen</h3><p class=\"muted\">Diese Zeilen erscheinen an jedem Tag. Alte Striche bleiben beim Löschen gespeichert.</p>" +
+      '<div class="form">' + items.map((it) => '<div class="wl-add" style="margin:0"><input type="text" maxlength="30" data-row="' + esc(it.id) + '" value="' + esc(it.name) +
+        '" /><button class="danger small" data-rowdel="' + esc(it.id) + '">Löschen</button></div>').join("") +
+      '<form class="wl-add" id="row-add"><input type="text" maxlength="30" placeholder="Neue Zeile, z. B. Wasser" /><button class="primary small" type="submit">＋</button></form>' +
+      '<div class="form-buttons"><button class="primary" id="rows-done">Fertig</button></div></div>',
+      (root) => {
+        root.querySelectorAll("[data-row]").forEach((inp) => inp.addEventListener("change", () => {
+          const name = inp.value.trim();
+          if (name) weekAction(() => api("/api/tracker/items/" + inp.dataset.row, { method: "PATCH", body: JSON.stringify({ name }) }));
+        }));
+        root.querySelectorAll("[data-rowdel]").forEach((b) => b.addEventListener("click", async () => {
+          if (!confirm("Zeile „" + b.previousElementSibling.value + "“ entfernen?")) return;
+          await weekAction(() => api("/api/tracker/items/" + b.dataset.rowdel, { method: "DELETE" }));
+          editRows();
+        }));
+        root.querySelector("#row-add").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const name = e.target.querySelector("input").value.trim();
+          if (!name) return;
+          await weekAction(() => api("/api/tracker/items", { method: "POST", body: JSON.stringify({ name }) }));
+          editRows();
+        });
+        root.querySelector("#rows-done").addEventListener("click", closeSheet);
+      });
   }
 
   // ---------- Blatt ----------
