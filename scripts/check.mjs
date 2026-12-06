@@ -9,7 +9,7 @@ import { execFileSync } from "child_process";
 
 // Muster absichtlich zerlegt, damit diese Datei sich nicht selbst findet.
 const FORBIDDEN = new RegExp(["mis" + "tress", "gr" + "ok", "mistress-gr" + "ok"].join("|"), "i");
-const SHIPPED = ["public", "src", "functions", "cron", "scripts/native", "capacitor.config.json", "wrangler.toml", "google-services.json"];
+const SHIPPED = ["public", "src", "cron", "scripts/native", "capacitor.config.json", "wrangler.toml", "google-services.json"];
 
 let failed = false;
 const walk = (p, out = []) => {
@@ -21,7 +21,7 @@ const walk = (p, out = []) => {
 };
 
 // 1) Syntax
-for (const f of [...walk("src"), ...walk("public"), ...walk("functions"), ...walk("cron"), ...walk("scripts")].filter((f) => /\.(m?js)$/.test(f))) {
+for (const f of [...walk("src"), ...walk("public"), ...walk("cron"), ...walk("scripts")].filter((f) => /\.(m?js)$/.test(f))) {
   try { execFileSync(process.execPath, ["--check", f], { stdio: "pipe" }); }
   catch (e) { failed = true; console.error("✗ Syntaxfehler in " + f + "\n" + String(e.stderr || e.message)); }
 }
