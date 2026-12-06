@@ -1,8 +1,8 @@
 # Catnip läuft als Cloudflare-Pages-Projekt (neutrale Adresse <name>.pages.dev).
-# Die API liegt in functions/api/[[path]].js, die Oberfläche in public/.
+# dist/ wird von scripts/build-pages.mjs erzeugt (API aus src/ + Oberfläche aus public/).
 # Die Erinnerungen (Cron) laufen im kleinen Worker in cron/ – ohne öffentliche Adresse.
 name = "catnip-app"
-pages_build_output_dir = "./public"
+pages_build_output_dir = "./dist"
 compatibility_date = "2025-06-01"
 
 [[d1_databases]]

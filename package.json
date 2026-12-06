@@ -5,14 +5,16 @@
   "description": "Catnip – gemeinsamer Chat und Kalender für zwei Personen",
   "type": "module",
   "scripts": {
-    "dev": "wrangler pages dev",
+    "build": "node scripts/build-pages.mjs",
+    "dev": "node scripts/build-pages.mjs && wrangler pages dev",
     "check": "node scripts/check.mjs",
-    "deploy": "node scripts/check.mjs && wrangler pages deploy --branch main && cd cron && wrangler deploy",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "deploy": "bash scripts/deploy-pages.sh && cd cron && wrangler deploy"
   },
   "devDependencies": {
     "@capacitor/android": "^6.2.1",
     "@capacitor/cli": "^6.2.1",
+    "esbuild": "^0.25.12",
     "wrangler": "^4.20.0"
   },
   "dependencies": {

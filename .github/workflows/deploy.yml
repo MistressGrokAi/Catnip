@@ -8,7 +8,7 @@ on:
   workflow_dispatch: {}
   push:
     branches: ["main"]
-    paths: ["public/**", "src/**", "functions/**", "cron/**", "wrangler.toml", ".github/workflows/deploy.yml"]
+    paths: ["public/**", "src/**", "scripts/build-pages.mjs", "scripts/deploy-pages.sh", "cron/**", "wrangler.toml", ".github/workflows/deploy.yml"]
 
 permissions:
   contents: read
@@ -32,5 +32,5 @@ jobs:
           if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo "::notice::Kein CLOUDFLARE_API_TOKEN – Deploy übersprungen"; exit 0; fi
           npm ci
           npx wrangler d1 execute catnip-db --remote --file=schema.sql
-          npx wrangler pages deploy --branch main --commit-dirty=true
+          bash scripts/deploy-pages.sh
           cd cron && npx wrangler deploy

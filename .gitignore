@@ -7,3 +7,4 @@ android/
 *.p12
 secrets/
 service-account*.json
+dist/

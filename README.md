@@ -9,7 +9,7 @@ und **Updates direkt aus der App**.
 ```
 Handy (Android-APK, Capacitor) ──HTTPS──> Cloudflare Pages  https://catnip-app.pages.dev
   lädt die Oberfläche live vom Server        ├─ public/            Oberfläche (PWA, reines HTML/CSS/JS)
-                                             ├─ functions/api/     REST-API  → src/api.js
+                                             ├─ src/api.js         REST-API (mit public/ zu dist/_worker.js gebündelt)
                                              ├─ D1  catnip-db      Nutzer, Nachrichten, Termine, Geräte
                                              └─ KV  catnip-files   Fotos, aktuelle APK
 Cloudflare Worker catnip-cron (ohne öffentliche Adresse) – jede Minute: Termin-Erinnerungen
@@ -26,7 +26,7 @@ Kontoname nirgends vorkommt – sonst schlägt der Build fehl.
 | `src/api.js` | gesamte API + Erinnerungen (`runReminders`) |
 | `src/time.js` | Zeitzone Europe/Berlin, Wiederholungen, Erinnerungszeitpunkte |
 | `src/fcm.js`, `src/webpush.js`, `src/push.js` | Push über Firebase (Android) und Web Push (iPhone/Browser) |
-| `functions/api/[[path]].js` | Pages-Function → `src/api.js` |
+| `scripts/build-pages.mjs`, `scripts/deploy-pages.sh` | bündelt API + Oberfläche zu `dist/_worker.js` und deployt nach Pages |
 | `cron/` | Cron-Worker (`wrangler.toml`, `index.js`) |
 | `public/` | Oberfläche, Service Worker, Icons, `install.html` (Download-Seite) |
 | `scripts/patch-android.mjs`, `scripts/native/` | Anpassungen am Android-Projekt, natives Plugin `CatnipNative` (Version, Update) |
@@ -61,10 +61,10 @@ Zugangscodes: `node scripts/make-users.mjs` erzeugt zwei Codes (auf stderr) und 
 ```bash
 npm install
 npx wrangler d1 execute catnip-db --local --file=schema.sql
-npx wrangler pages dev            # http://localhost:8788
+npm run dev                       # http://localhost:8788
 node --test test/*.test.js        # Tests (Zeitzone, Wiederholungen, Erinnerungen)
 node scripts/check.mjs            # Syntax + keine Kontonamen
-npx wrangler pages deploy --branch main   # Oberfläche + API
+bash scripts/deploy-pages.sh              # Oberfläche + API
 cd cron && npx wrangler deploy            # Erinnerungen
 ```
 
