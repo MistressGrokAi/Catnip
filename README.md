@@ -47,7 +47,12 @@ Kontoname nirgends vorkommt – sonst schlägt der Build fehl.
 Zugangscodes: `node scripts/make-users.mjs` erzeugt zwei Codes (auf stderr) und das SQL mit den Hashes (stdout):
 `node scripts/make-users.mjs > /tmp/u.sql && npx wrangler d1 execute catnip-db --remote --file=/tmp/u.sql`
 
-## Firebase (Push auf Android) einrichten
+## Firebase (Push auf Android)
+
+Eingerichtet: Projekt `catnip-app-72016`, Android-App `de.catnip.app`, Dienstkonto `catnip-push` (Rolle „Firebase Cloud Messaging Admin“).
+`google-services.json` und der Signaturschlüssel liegen geschützt in KV (`build:config`) und werden vom Workflow mit `APK_HOOK_SECRET` abgeholt.
+
+### Neu einrichten (falls nötig)
 
 1. <https://console.firebase.google.com> → Projekt hinzufügen. **Projektname neutral wählen** (z. B. `catnip-app`),
    die Projekt-ID steht in der APK. Google Analytics kann aus bleiben.

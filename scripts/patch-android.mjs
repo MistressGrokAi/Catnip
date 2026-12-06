@@ -1,4 +1,5 @@
 // Passt das (im CI jedes Mal frisch erzeugte) Android-Projekt an. Idempotent.
+// Push (Firebase) wird aktiv, sobald google-services.json vorliegt (Repo, Secret oder vom Server).
 // Aufruf nach `npx cap add android`, vor `npx cap sync android`.
 import fs from "fs";
 
