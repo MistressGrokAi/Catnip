@@ -146,7 +146,21 @@ CREATE TABLE IF NOT EXISTS care_logs (
   note TEXT,
   cats TEXT,                         -- Katzen-IDs, kommagetrennt (+Feline)
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  updated_by TEXT                    -- wer zuletzt geändert hat
 );
 CREATE INDEX IF NOT EXISTS idx_care_logs_day ON care_logs(day);
 CREATE INDEX IF NOT EXISTS idx_care_logs_task_at ON care_logs(task_id, at);
+
+-- Protokoll: wer hat was gemacht (eintragen, ändern, löschen, Status, Aufgaben)
+CREATE TABLE IF NOT EXISTS care_audit (
+  id TEXT PRIMARY KEY,
+  at TEXT NOT NULL,                  -- wann (UTC)
+  user_id TEXT NOT NULL,             -- wer
+  action TEXT NOT NULL,              -- log_add | log_edit | log_delete | cat_status | cat_add | cat_edit | cat_delete | task_add | task_edit | task_delete
+  task_id TEXT,
+  log_id TEXT,
+  cat_id TEXT,
+  detail TEXT                        -- JSON: vorher/nachher bzw. gelöschter Eintrag
+);
+CREATE INDEX IF NOT EXISTS idx_care_audit_at ON care_audit(at);

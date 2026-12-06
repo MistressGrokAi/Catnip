@@ -5,7 +5,7 @@ Tag/Woche/Monat/Liste immer sichtbar) mit **Katzen-Pflege**: Futter, Katzenklo, 
 (nimmt die aktuelle Uhrzeit), Einträge nachträglich mit Uhrzeit/Notiz bearbeiten, „+Feline“ pro Eintrag,
 Regeln (täglich, wöchentlich, alle 2 Wochen, monatlich, alle n Tage), **Ampel** (Futter: 6 h gelb, 8 h rot,
 10 h schwarz; Ruhezeit 22–10 Uhr meldet nichts – auch nicht nachträglich), Katzenklo-Zustand, Katzen-Status
-(„im Zimmer“, „im Flur“ …), **Miau**-Benachrichtigung mit eigenem Ton, **Statusleiste** wie bei Wetter-Apps
+(„im Zimmer“, „im Flur“ …), **Protokoll „wer hat was gemacht“** (Eintragen, Ändern, Löschen – mit Übersicht und Verlauf), **Miau**-Benachrichtigung mit eigenem Ton, **Statusleiste** wie bei Wetter-Apps
 (Android), Termine wie Impfungen unter „Demnächst“. Dazu **Chat** (Text, Fotos, Antworten, Gelesen-Häkchen),
 **Push-Benachrichtigungen** und **Updates direkt aus der App**.
 

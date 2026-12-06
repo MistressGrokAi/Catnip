@@ -143,7 +143,7 @@
     document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
     if (tab === "chat") { scrollToBottom(); markRead(); }
     if (tab === "cal") loadCalendar();
-    if (tab === "more") { refreshPushState(); renderVersion(); renderStatusCard(); }
+    if (tab === "more") { refreshPushState(); renderVersion(); renderStatusCard(); loadWho(); }
     $("care-badge").hidden = !(S.careWorst >= 2 && tab !== "cal");
     schedule();
   }
@@ -866,7 +866,8 @@
       '<form class="form" id="log-form"><div class="row"><label>Datum<input type="date" name="date" required /></label><label>Uhrzeit<input type="time" name="time" required /></label></div>' +
       (cats.length ? '<label>Katzen</label><div class="chips" id="lf-cats">' + cats.map((c) => '<button type="button" class="chip wide" data-c="' + esc(c.id) + '">' + esc((c.emoji || "🐈") + " " + c.name) + "</button>").join("") + "</div>" : "") +
       '<label>Notiz<textarea name="note" maxlength="500" placeholder="z. B. halbe Portion, Tablette gegeben …"></textarea></label>' +
-      (isNew ? "" : '<p class="hint">Eingetragen von ' + esc(user(log.user_id).name) + "</p>") +
+      (isNew ? "" : '<p class="hint">Eingetragen von ' + esc(user(log.user_id).name) +
+        (log.updated_by && log.updated_by !== log.user_id ? " · zuletzt geändert von " + esc(user(log.updated_by).name) : "") + "</p>") +
       '<div class="form-buttons">' + (isNew ? "" : '<button type="button" class="danger" id="lf-del">Löschen</button>') +
       '<button type="submit" class="primary">' + (isNew ? "Eintragen" : "Speichern") + "</button></div></form>",
       (root) => {
@@ -1126,6 +1127,85 @@
   });
   $("manage-tasks").addEventListener("click", () => manageTasks());
   $("manage-cats").addEventListener("click", () => manageCats());
+
+  // ---------- Wer hat's gemacht? (Übersicht + Verlauf) ----------
+  let whoDays = 7;
+  async function loadWho() {
+    $("who-7").classList.toggle("active", whoDays === 7);
+    $("who-30").classList.toggle("active", whoDays === 30);
+    try {
+      const [st, tk] = await Promise.all([api("/api/care/stats?days=" + whoDays), api("/api/care/tasks")]);
+      const users = Object.values(S.users);
+      let html = "";
+      for (const t of tk.tasks) {
+        const rows = st.rows.filter((r) => r.task_id === t.id);
+        const total = rows.reduce((a, r) => a + r.n, 0);
+        if (!total) continue;
+        const parts = users.map((u) => ({ u, n: (rows.find((r) => r.user_id === u.id) || { n: 0 }).n }));
+        html += '<div class="who-row"><div class="who-head"><span>' + esc((t.icon ? t.icon + " " : "") + t.name) + "</span><span>" +
+          parts.map((p) => '<b style="color:' + esc(p.u.color || "inherit") + '">' + esc((p.u.avatar ? p.u.avatar + " " : "") + p.u.name) + " " + p.n + "</b>").join(" · ") + "</span></div>" +
+          '<div class="who-bar">' + parts.filter((p) => p.n).map((p) => '<i style="flex:' + p.n + ";background:" + esc(p.u.color || "#7c5cbf") + '"></i>').join("") + "</div></div>";
+      }
+      $("who-stats").innerHTML = html || "Noch keine Einträge in diesem Zeitraum.";
+    } catch (e) { $("who-stats").textContent = "Nicht abrufbar: " + e.message; }
+  }
+  $("who-7").addEventListener("click", () => { whoDays = 7; loadWho(); });
+  $("who-30").addEventListener("click", () => { whoDays = 30; loadWho(); });
+
+  const fmtAudit = new Intl.DateTimeFormat("de-DE", { timeZone: "UTC", weekday: "short", day: "numeric", month: "numeric" });
+  function auditText(a) {
+    const d = a.detail || {};
+    const task = esc((a.task_icon ? a.task_icon + " " : "") + (a.task_name || (d.name && typeof d.name === "string" ? d.name : "Aufgabe")));
+    const catNames = (ids) => String(ids || "").split(",").filter(Boolean).map((id) => { const c = ((S.care && S.care.cats) || []).find((x) => x.id === id); return c ? c.name : "Katze"; }).join(", ");
+    const tm = (v) => (v ? String(v).slice(11, 16) : "");
+    const other = (id) => (id && id !== a.user_id ? " von " + esc(user(id).name) : "");
+    switch (a.action) {
+      case "log_add": return task + " eingetragen" + (d.at && d.at.slice(0, 10) !== a.at_local.slice(0, 10) ? " für " + esc(fmtAudit.format(keyToUtcDate(d.at.slice(0, 10)))) + " " + tm(d.at) : d.at && d.at !== a.at_local ? " (" + tm(d.at) + ")" : "") + (d.cats ? " · +" + esc(catNames(d.cats)) : "");
+      case "log_edit": {
+        const c = d.changed || {}, out = [];
+        if (c.at) out.push("Uhrzeit " + tm(c.at[0]) + " → " + tm(c.at[1]));
+        if (c.note) out.push("Notiz " + (c.note[1] ? "„" + esc(c.note[1]) + "“" : "entfernt"));
+        if (c.cats) out.push("Katzen: " + (esc(catNames(c.cats[1])) || "keine"));
+        return task + "-Eintrag" + other(d.by) + " geändert: " + out.join(", ");
+      }
+      case "log_delete": return task + "-Eintrag" + other(d.by) + " (" + tm(d.at) + ") gelöscht";
+      case "cat_status": return "🐈 " + esc(a.cat_name || "Katze") + ": " + (d.status && d.status[1] ? esc(d.status[1]) : "Status entfernt");
+      case "cat_add": return "🐈 Katze „" + esc(d.name || "") + "“ hinzugefügt";
+      case "cat_edit": return "🐈 Katze geändert: " + esc((d.name || [])[1] || "");
+      case "cat_delete": return "🐈 Katze „" + esc(d.name || "") + "“ entfernt";
+      case "task_add": return "⚙️ Aufgabe " + task + " angelegt";
+      case "task_edit": return "⚙️ Aufgabe " + task + " geändert";
+      case "task_delete": return "⚙️ Aufgabe " + task + " gelöscht";
+      default: return esc(a.action);
+    }
+  }
+  async function showAudit() {
+    let entries = [], more = false;
+    const load = async () => {
+      const before = entries.length ? "&before=" + encodeURIComponent(entries[entries.length - 1].at) : "";
+      const d = await api("/api/care/audit?limit=60" + before);
+      entries = entries.concat(d.entries);
+      more = d.more;
+    };
+    const render = () => {
+      let html = "<h3>Verlauf</h3>", last = "";
+      for (const a of entries) {
+        const k = a.at_local.slice(0, 10);
+        if (k !== last) { html += '<div class="ev-group">' + esc(dayLabel(k)) + "</div>"; last = k; }
+        const u = user(a.user_id);
+        html += '<div class="audit"><span class="tm">' + esc(a.at_local.slice(11)) + '</span><span class="who" style="color:' + esc(u.color || "inherit") + '">' +
+          esc((u.avatar ? u.avatar + " " : "") + u.name) + "</span><span>" + auditText(a) + "</span></div>";
+      }
+      if (!entries.length) html += '<p class="muted">Noch nichts passiert.</p>';
+      if (more) html += '<div class="form-buttons"><button class="ghost" id="audit-more">Ältere laden</button></div>';
+      openSheet(html, (root) => {
+        const b = root.querySelector("#audit-more");
+        if (b) b.addEventListener("click", async () => { b.disabled = true; try { await load(); render(); } catch (e) { toast(e.message); } });
+      });
+    };
+    try { await load(); render(); } catch (e) { toast(e.message); }
+  }
+  $("show-audit").addEventListener("click", showAudit);
 
   // ---------- Miau ----------
   let miauAudio = null;
