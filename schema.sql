@@ -42,7 +42,9 @@ CREATE TABLE IF NOT EXISTS events (
   remind_minutes INTEGER,         -- NULL = keine Erinnerung
   next_remind_at TEXT,            -- nächster Erinnerungszeitpunkt (UTC), vom Cron abgearbeitet
   reminded_at TEXT,               -- letzte gesendete Erinnerung
-  recurrence TEXT,                -- NULL | 'daily' | 'weekly' | 'monthly' | 'yearly'
+  recurrence TEXT,                -- NULL | 'daily' | 'weekly' | 'biweekly' | 'monthly' | 'yearly'
+  cat_id TEXT,                    -- Termin gehört zu dieser Katze
+  kind TEXT,                      -- NULL | 'birthday' (automatisch verwaltet)
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -108,6 +110,10 @@ CREATE TABLE IF NOT EXISTS cats (
   color TEXT,
   status_text TEXT,               -- z. B. "im Zimmer", "im Flur"
   status_at TEXT,
+  birthday TEXT,                  -- 'YYYY-MM-DD' (jährlicher Geburtstag im Kalender)
+  photo_id TEXT,                  -- Foto (KV)
+  info TEXT,                      -- JSON: Geschlecht, kastriert, Rasse, Chip, Tierarzt, Futter, Notizen
+  status_options TEXT,            -- JSON-Liste eigener Status-Optionen
   sort INTEGER DEFAULT 0,
   active INTEGER DEFAULT 1,
   created_at TEXT NOT NULL
@@ -128,6 +134,7 @@ CREATE TABLE IF NOT EXISTS care_tasks (
   critical_h REAL,                   -- schwarz ab …
   quiet_start TEXT,                  -- '22:00' – in der Ruhezeit keine Meldungen (auch nicht nachträglich)
   quiet_end TEXT,                    -- '10:00'
+  cat_id TEXT,                       -- nur für diese Katze (optional)
   last_at TEXT,                      -- letzter Eintrag (UTC), vom Server gepflegt
   alert_level INTEGER DEFAULT 0,     -- zuletzt erreichte Ampelstufe (für Meldungen)
   sort INTEGER DEFAULT 0,
@@ -156,3 +163,17 @@ CREATE TABLE IF NOT EXISTS care_counts (
   n INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (user_id, task_id)
 );
+
+CREATE TABLE IF NOT EXISTS cat_records (
+  id TEXT PRIMARY KEY,
+  cat_id TEXT NOT NULL,
+  kind TEXT NOT NULL,              -- illness | medication | allergy | vaccination | vet | weight | note
+  title TEXT NOT NULL,
+  value REAL,                      -- z. B. Gewicht in kg
+  start_date TEXT,                 -- 'YYYY-MM-DD'
+  end_date TEXT,                   -- leer = läuft noch
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cat_records_cat ON cat_records(cat_id, start_date);

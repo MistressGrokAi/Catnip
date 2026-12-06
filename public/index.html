@@ -12,7 +12,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
-  <link rel="stylesheet" href="/styles.css?v=3" />
+  <link rel="stylesheet" href="/styles.css?v=4" />
 </head>
 <body>
   <!-- Anmeldung -->
@@ -97,6 +97,16 @@
         <button id="add-event" class="fab" aria-label="Termin hinzufügen">＋</button>
       </section>
 
+      <!-- Katzen -->
+      <section id="view-cats" class="view" hidden>
+        <header class="cal-head cats-head">
+          <button id="cats-back" class="icon-btn" aria-label="Zurück zur Liste" hidden>‹</button>
+          <h2 id="cats-title" class="cats-title">Katzen</h2>
+          <button id="cats-add" class="ghost small">＋ Katze</button>
+        </header>
+        <div id="cats-view" class="catsv"></div>
+      </section>
+
       <!-- Mehr -->
       <section id="view-more" class="view" hidden>
         <div class="more">
@@ -115,7 +125,7 @@
             <p class="muted">Futter, Katzenklo, Augen … mit Regeln, Ampel und Ruhezeit.</p>
             <div class="btn-row">
               <button id="manage-tasks" class="ghost small">Aufgaben verwalten</button>
-              <button id="manage-cats" class="ghost small">Katzen verwalten</button>
+              <button id="manage-cats" class="ghost small">Katzen</button>
             </div>
           </div>
           <div class="card" id="status-card" hidden>
@@ -150,6 +160,7 @@
 
     <nav class="tabs">
       <button class="tab active" data-tab="cal"><span class="tab-ico">📅</span><span>Kalender</span><span id="care-badge" class="badge dotbadge" hidden></span></button>
+      <button class="tab" data-tab="cats"><span class="tab-ico">🐈</span><span>Katzen</span></button>
       <button class="tab" data-tab="chat"><span class="tab-ico">💬</span><span>Chat</span><span id="unread-badge" class="badge" hidden>0</span></button>
       <button class="tab" data-tab="more"><span class="tab-ico">⚙️</span><span>Mehr</span></button>
     </nav>
@@ -161,7 +172,7 @@
   <div id="viewer" class="viewer" hidden><img id="viewer-img" alt="" /></div>
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="/care.js?v=3"></script>
-  <script type="module" src="/app.js?v=3"></script>
+  <script type="module" src="/care.js?v=4"></script>
+  <script type="module" src="/app.js?v=4"></script>
 </body>
 </html>

@@ -4,7 +4,7 @@
 import { berlin, isDue, timed, level, inQuiet, since, statusPayload, RULES } from "../public/care.js";
 import { notifyUsers } from "./push.js";
 import { sendFcm, fcmConfigured } from "./fcm.js";
-import { parseLocal, localDay, localDateTime } from "./time.js";
+import { parseLocal, localDay, localDateTime, nextReminder } from "./time.js";
 
 const ID_RE = /^[a-z0-9]{8,40}$/;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -112,8 +112,14 @@ export async function careTasks(env, all = false) {
   await ensureCare(env);
   return (await env.DB.prepare("SELECT * FROM care_tasks" + (all ? "" : " WHERE active=1") + " ORDER BY sort, created_at").all()).results || [];
 }
+const CAT_COLS = "id, name, emoji, color, status_text, status_at, birthday, photo_id, info, status_options, sort";
+function shapeCat(c) {
+  if (!c) return c;
+  const j = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
+  return { ...c, info: j(c.info, {}), status_options: j(c.status_options, null) };
+}
 async function catsList(env) {
-  return (await env.DB.prepare("SELECT id, name, emoji, color, status_text, status_at, sort FROM cats WHERE active=1 ORDER BY sort, created_at").all()).results || [];
+  return ((await env.DB.prepare("SELECT " + CAT_COLS + " FROM cats WHERE active=1 ORDER BY sort, created_at").all()).results || []).map(shapeCat);
 }
 function shapeLog(l) {
   return {
@@ -126,7 +132,7 @@ function shapeTask(t, day) {
     id: t.id, name: t.name, icon: t.icon, kind: t.kind, times_per_day: Number(t.times_per_day) || 0,
     recurrence: t.recurrence || "daily", interval_n: Number(t.interval_n) || 1, weekdays: t.weekdays || "", start_date: t.start_date,
     warn_h: t.warn_h, alarm_h: t.alarm_h, critical_h: t.critical_h, quiet_start: t.quiet_start, quiet_end: t.quiet_end,
-    last_at: t.last_at, sort: t.sort, active: !!t.active, due: day ? isDue(t, day) : undefined,
+    last_at: t.last_at, sort: t.sort, active: !!t.active, cat_id: t.cat_id || null, due: day ? isDue(t, day) : undefined,
   };
 }
 
@@ -294,6 +300,7 @@ function taskInput(b, ex) {
     weekdays: [...new Set(wd)].sort().join(",") || null, start_date: start,
     warn_h: num(pick("warn_h"), 0.25, 2000), alarm_h: num(pick("alarm_h"), 0.25, 2000), critical_h: num(pick("critical_h"), 0.25, 2000),
     quiet_start: hm("quiet_start"), quiet_end: hm("quiet_end"),
+    cat_id: ID_RE.test(String(pick("cat_id") || "")) ? String(pick("cat_id")) : null,
   };
   const th = [o.warn_h, o.alarm_h, o.critical_h].filter((x) => x != null);
   for (let i = 1; i < th.length; i++) if (th[i] <= th[i - 1]) throw bad("Gelb < Rot < Schwarz bitte aufsteigend");
@@ -313,12 +320,12 @@ export async function saveTask(request, env, id) {
   if (!id) {
     const max = await env.DB.prepare("SELECT COALESCE(MAX(sort),0) AS s FROM care_tasks").first();
     id = newId();
-    await env.DB.prepare(`INSERT INTO care_tasks (id,name,icon,kind,times_per_day,recurrence,interval_n,weekdays,start_date,warn_h,alarm_h,critical_h,quiet_start,quiet_end,sort,active,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)`)
-      .bind(id, v.name, v.icon, v.kind, v.times_per_day, v.recurrence, v.interval_n, v.weekdays, v.start_date, v.warn_h, v.alarm_h, v.critical_h, v.quiet_start, v.quiet_end, (max.s || 0) + 1, t, t).run();
+    await env.DB.prepare(`INSERT INTO care_tasks (id,name,icon,kind,times_per_day,recurrence,interval_n,weekdays,start_date,warn_h,alarm_h,critical_h,quiet_start,quiet_end,cat_id,sort,active,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)`)
+      .bind(id, v.name, v.icon, v.kind, v.times_per_day, v.recurrence, v.interval_n, v.weekdays, v.start_date, v.warn_h, v.alarm_h, v.critical_h, v.quiet_start, v.quiet_end, v.cat_id, (max.s || 0) + 1, t, t).run();
   } else {
-    await env.DB.prepare(`UPDATE care_tasks SET name=?,icon=?,kind=?,times_per_day=?,recurrence=?,interval_n=?,weekdays=?,start_date=?,warn_h=?,alarm_h=?,critical_h=?,quiet_start=?,quiet_end=?,updated_at=? WHERE id=?`)
-      .bind(v.name, v.icon, v.kind, v.times_per_day, v.recurrence, v.interval_n, v.weekdays, v.start_date, v.warn_h, v.alarm_h, v.critical_h, v.quiet_start, v.quiet_end, t, id).run();
+    await env.DB.prepare(`UPDATE care_tasks SET name=?,icon=?,kind=?,times_per_day=?,recurrence=?,interval_n=?,weekdays=?,start_date=?,warn_h=?,alarm_h=?,critical_h=?,quiet_start=?,quiet_end=?,cat_id=?,updated_at=? WHERE id=?`)
+      .bind(v.name, v.icon, v.kind, v.times_per_day, v.recurrence, v.interval_n, v.weekdays, v.start_date, v.warn_h, v.alarm_h, v.critical_h, v.quiet_start, v.quiet_end, v.cat_id, t, id).run();
     if (b.sort !== undefined) await env.DB.prepare("UPDATE care_tasks SET sort=? WHERE id=?").bind(Number(b.sort) || 0, id).run();
     await refreshTask(env, id);
     // Neue Schwellen: aktuelle Stufe still übernehmen, damit keine Meldung "nachgeholt" wird
@@ -360,37 +367,144 @@ export async function quickTask(env, name) {
 }
 
 // ---------- Katzen ----------
-export async function saveCat(request, env, id, after) {
+const INFO_KEYS = { sex: 10, neutered: 5, breed: 60, coat: 60, chip: 40, vet: 200, food: 300, notes: 2000 };
+function cleanInfo(obj, old) {
+  const o = { ...(old || {}) };
+  for (const [k, n] of Object.entries(INFO_KEYS)) if (obj && obj[k] !== undefined) {
+    const v = clip(obj[k] == null ? null : String(obj[k]), n);
+    if (v) o[k] = v; else delete o[k];
+  }
+  return o;
+}
+function cleanOptions(list) {
+  if (!Array.isArray(list)) return null;
+  const out = [...new Set(list.map((x) => clip(x, 60)).filter(Boolean))].slice(0, 30);
+  return out;
+}
+
+/** Geburtstag als jährlicher, ganztägiger Termin der Katze (wird automatisch angelegt/geändert/entfernt). */
+async function syncBirthday(env, me, cat) {
+  const ev = await env.DB.prepare("SELECT id FROM events WHERE cat_id=? AND kind='birthday'").bind(cat.id).first();
+  if (!cat.birthday || !cat.active) {
+    if (ev) await env.DB.prepare("DELETE FROM events WHERE id=?").bind(ev.id).run();
+    return;
+  }
+  const start = new Date(parseLocal(cat.birthday)).toISOString();
+  const title = "🎂 " + cat.name + " hat Geburtstag";
+  const next = nextReminder({ start_at: start, all_day: 1, remind_minutes: 0, recurrence: "yearly" }, Date.now());
+  const nextIso = next ? new Date(next.at).toISOString() : null;
+  const t = nowIso();
+  if (ev) {
+    await env.DB.prepare("UPDATE events SET title=?, start_at=?, end_at=NULL, all_day=1, recurrence='yearly', remind_minutes=0, next_remind_at=?, updated_at=? WHERE id=?")
+      .bind(title, start, nextIso, t, ev.id).run();
+  } else {
+    await env.DB.prepare(`INSERT INTO events (id,title,notes,start_at,end_at,all_day,created_by,for_user,remind_minutes,next_remind_at,recurrence,cat_id,kind,created_at,updated_at)
+      VALUES (?,?,NULL,?,NULL,1,?,NULL,0,?,'yearly',?,'birthday',?,?)`).bind(newId(), title, start, me.id, nextIso, cat.id, t, t).run();
+  }
+}
+
+export async function saveCat(request, env, me, id, after) {
   const b = await request.json().catch(() => { throw bad("ungültiges JSON"); });
   const t = nowIso();
+  let c = null;
+  if (id) {
+    c = await env.DB.prepare("SELECT * FROM cats WHERE id=?").bind(id).first();
+    if (!c) throw Object.assign(new Error("Katze nicht gefunden"), { status: 404 });
+  }
+  const name = b.name !== undefined ? clip(b.name, 30) : c && c.name;
+  if (!name) throw bad("Name fehlt");
+  const emoji = b.emoji !== undefined ? clip(b.emoji, 16) || "🐈" : (c && c.emoji) || "🐈";
+  const color = b.color !== undefined ? (/^#[0-9a-fA-F]{6}$/.test(b.color || "") ? b.color : null) : c && c.color;
+  let birthday = c ? c.birthday : null;
+  if (b.birthday !== undefined) {
+    birthday = b.birthday ? String(b.birthday) : null;
+    if (birthday && (!DAY_RE.test(birthday) || birthday > localDay(Date.now()))) throw bad("Geburtstag ungültig");
+  }
+  const photo = b.photo_id !== undefined ? (ID_RE.test(String(b.photo_id || "")) ? b.photo_id : null) : c && c.photo_id;
+  const info = JSON.stringify(cleanInfo(b.info, c && c.info ? JSON.parse(c.info) : {}));
+  const opts = b.status_options !== undefined ? JSON.stringify(cleanOptions(b.status_options)) : c && c.status_options;
+  let st = c ? c.status_text : null, sat = c ? c.status_at : null;
+  if (b.status_text !== undefined) { st = clip(b.status_text, 60); sat = t; }
   if (!id) {
-    const name = clip(b.name, 30);
-    if (!name) throw bad("Name fehlt");
     const max = await env.DB.prepare("SELECT COALESCE(MAX(sort),0) AS s FROM cats").first();
     id = newId();
-    await env.DB.prepare("INSERT INTO cats (id,name,emoji,color,sort,active,created_at) VALUES (?,?,?,?,?,1,?)")
-      .bind(id, name, clip(b.emoji, 16) || "🐈", /^#[0-9a-fA-F]{6}$/.test(b.color || "") ? b.color : null, (max.s || 0) + 1, t).run();
+    await env.DB.prepare("INSERT INTO cats (id,name,emoji,color,status_text,status_at,birthday,photo_id,info,status_options,sort,active,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?)")
+      .bind(id, name, emoji, color || null, st, sat, birthday, photo || null, info, opts || null, (max.s || 0) + 1, t).run();
   } else {
-    const c = await env.DB.prepare("SELECT * FROM cats WHERE id=?").bind(id).first();
-    if (!c) throw Object.assign(new Error("Katze nicht gefunden"), { status: 404 });
-    const name = b.name !== undefined ? clip(b.name, 30) : c.name;
-    if (!name) throw bad("Name fehlt");
-    const emoji = b.emoji !== undefined ? clip(b.emoji, 16) || "🐈" : c.emoji;
-    const color = b.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(b.color || "") ? b.color : c.color;
-    let st = c.status_text, sat = c.status_at;
-    if (b.status_text !== undefined) { st = clip(b.status_text, 60); sat = t; }
-    await env.DB.prepare("UPDATE cats SET name=?, emoji=?, color=?, status_text=?, status_at=? WHERE id=?")
-      .bind(name, emoji, color, st, sat, id).run();
+    await env.DB.prepare("UPDATE cats SET name=?, emoji=?, color=?, status_text=?, status_at=?, birthday=?, photo_id=?, info=?, status_options=? WHERE id=?")
+      .bind(name, emoji, color || null, st, sat, birthday, photo || null, info, opts || null, id).run();
   }
+  if (!c || c.birthday !== birthday || c.name !== name) await syncBirthday(env, me, { id, name, birthday, active: 1 });
   await bumpRev(env);
   after();
-  return { cat: await env.DB.prepare("SELECT id, name, emoji, color, status_text, status_at, sort FROM cats WHERE id=?").bind(id).first() };
+  return { cat: shapeCat(await env.DB.prepare("SELECT " + CAT_COLS + " FROM cats WHERE id=?").bind(id).first()) };
 }
 
 export async function deleteCat(env, id, after) {
   await env.DB.prepare("UPDATE cats SET active=0 WHERE id=?").bind(id).run();
+  await env.DB.prepare("DELETE FROM events WHERE cat_id=? AND kind='birthday'").bind(id).run();
   await bumpRev(env);
   after();
+  return { ok: true };
+}
+
+// ---------- Gesundheit & Notizen pro Katze ----------
+export const RECORD_KINDS = ["illness", "medication", "allergy", "vaccination", "vet", "weight", "note"];
+
+export async function listCats(env) {
+  await ensureCare(env);
+  const [cats, recs] = await Promise.all([
+    catsList(env),
+    env.DB.prepare("SELECT r.* FROM cat_records r JOIN cats c ON c.id=r.cat_id WHERE c.active=1 ORDER BY COALESCE(r.start_date, r.created_at) DESC, r.created_at DESC").all(),
+  ]);
+  return { cats, records: recs.results || [] };
+}
+
+function recordInput(b, ex) {
+  const pick = (k) => (b[k] !== undefined ? b[k] : ex ? ex[k] : undefined);
+  const kind = String(pick("kind") || "note");
+  if (!RECORD_KINDS.includes(kind)) throw bad("Art ungültig");
+  let value = pick("value");
+  value = value === "" || value == null ? null : Number(String(value).replace(",", "."));
+  if (value != null && (!Number.isFinite(value) || value < 0 || value > 100)) throw bad("Wert ungültig");
+  if (kind === "weight" && value == null) throw bad("Gewicht fehlt");
+  const title = clip(pick("title"), 120) || (kind === "weight" ? "Gewicht" : null);
+  if (!title) throw bad("Titel fehlt");
+  const day = (k) => { const v = pick(k); if (!v) return null; if (!DAY_RE.test(String(v))) throw bad("Datum ungültig"); return String(v); };
+  const start_date = day("start_date") || localDay(Date.now());
+  const end_date = day("end_date");
+  if (end_date && end_date < start_date) throw bad("Ende liegt vor dem Beginn");
+  return { kind, title, value, start_date, end_date, notes: clip(pick("notes"), 2000) };
+}
+
+export async function saveRecord(request, env, catId, id) {
+  const b = await request.json().catch(() => { throw bad("ungültiges JSON"); });
+  let ex = null;
+  if (id) {
+    ex = await env.DB.prepare("SELECT * FROM cat_records WHERE id=?").bind(id).first();
+    if (!ex) throw Object.assign(new Error("Eintrag nicht gefunden"), { status: 404 });
+    catId = ex.cat_id;
+  } else {
+    const c = await env.DB.prepare("SELECT id FROM cats WHERE id=? AND active=1").bind(catId).first();
+    if (!c) throw Object.assign(new Error("Katze nicht gefunden"), { status: 404 });
+  }
+  const v = recordInput(b, ex);
+  const t = nowIso();
+  if (!id) {
+    id = newId();
+    await env.DB.prepare("INSERT INTO cat_records (id,cat_id,kind,title,value,start_date,end_date,notes,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .bind(id, catId, v.kind, v.title, v.value, v.start_date, v.end_date, v.notes, t, t).run();
+  } else {
+    await env.DB.prepare("UPDATE cat_records SET kind=?, title=?, value=?, start_date=?, end_date=?, notes=?, updated_at=? WHERE id=?")
+      .bind(v.kind, v.title, v.value, v.start_date, v.end_date, v.notes, t, id).run();
+  }
+  await bumpRev(env);
+  return { record: await env.DB.prepare("SELECT * FROM cat_records WHERE id=?").bind(id).first() };
+}
+
+export async function deleteRecord(env, id) {
+  await env.DB.prepare("DELETE FROM cat_records WHERE id=?").bind(id).run();
+  await bumpRev(env);
   return { ok: true };
 }
 

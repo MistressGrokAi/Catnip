@@ -8,7 +8,7 @@ import {
 } from "./time.js";
 import {
   getCare, addLog, editLog, deleteLog, removeLastLog, weekCare, saveTask, deleteTask, renameTask, quickTask,
-  saveCat, deleteCat, sendMiau, pushStatus, currentStatus, careTasks,
+  saveCat, deleteCat, sendMiau, pushStatus, currentStatus, careTasks, listCats, saveRecord, deleteRecord,
 } from "./care.js";
 
 const LIMITS = { title: 200, notes: 2000, body: 5000, name: 40, image: 10 * 1024 * 1024, apk: 24 * 1024 * 1024 };
@@ -155,9 +155,15 @@ async function route(request, env, ctx) {
     m = path.match(/^\/api\/care\/tasks\/([a-z0-9]{8,40})$/);
     if (m && method === "PATCH") { const r = await saveTask(request, env, m[1]); statusLater(); return json(r); }
     if (m && method === "DELETE") { const r = await deleteTask(env, m[1]); statusLater(); return json(r); }
-    if (path === "/api/cats" && method === "POST") return json(await saveCat(request, env, null, statusLater), 201);
+    if (path === "/api/cats" && method === "GET") return json(await listCats(env));
+    if (path === "/api/cats" && method === "POST") return json(await saveCat(request, env, me, null, statusLater), 201);
+    m = path.match(/^\/api\/cats\/([a-z0-9]{8,40})\/records$/);
+    if (m && method === "POST") return json(await saveRecord(request, env, m[1], null), 201);
+    m = path.match(/^\/api\/cats\/records\/([a-z0-9]{8,40})$/);
+    if (m && method === "PATCH") return json(await saveRecord(request, env, null, m[1]));
+    if (m && method === "DELETE") return json(await deleteRecord(env, m[1]));
     m = path.match(/^\/api\/cats\/([a-z0-9]{8,40})$/);
-    if (m && method === "PATCH") return json(await saveCat(request, env, m[1], statusLater));
+    if (m && method === "PATCH") return json(await saveCat(request, env, me, m[1], statusLater));
     if (m && method === "DELETE") return json(await deleteCat(env, m[1], statusLater));
 
     // --- Wochenplaner (Strichlisten = Pflege-Einträge) ---
@@ -430,19 +436,28 @@ function parseEventInput(b, existing) {
   let recurrence = b.recurrence !== undefined ? (b.recurrence || null) : existing ? existing.recurrence : null;
   if (recurrence && !RECURRENCES.includes(recurrence)) throw Object.assign(new Error("Wiederholung ungültig"), { status: 400 });
   const notes = clip(pick("notes") != null ? String(pick("notes")) : null, LIMITS.notes);
+  const cat = b.cat_id !== undefined ? b.cat_id : existing ? existing.cat_id : null;
+  const cat_id = cat && /^[a-z0-9]{8,40}$/.test(String(cat)) ? String(cat) : null;
   return {
     title, notes: notes && notes.trim() ? notes : null, all_day,
     start_at: new Date(startMs).toISOString(), end_at: endMs != null ? new Date(endMs).toISOString() : null,
-    for_user, remind_minutes: remind, recurrence,
+    for_user, remind_minutes: remind, recurrence, cat_id,
   };
 }
 
 function occurrenceOut(ev, occ) {
   const start = Date.parse(ev.start_at);
+  // Geburtstag: Alter dazuschreiben ("🎂 Feline hat Geburtstag (4)")
+  let title = ev.title;
+  if (ev.kind === "birthday") {
+    const age = Number(localDay(occ).slice(0, 4)) - Number(localDay(start).slice(0, 4));
+    if (age > 0) title += " (" + age + ")";
+  }
   const dur = ev.end_at ? Date.parse(ev.end_at) - start : 0;
   const end = ev.end_at ? occ + dur : null;
   return {
-    id: ev.id + ":" + occ.toString(36), event_id: ev.id, title: ev.title, notes: ev.notes, all_day: !!ev.all_day,
+    id: ev.id + ":" + occ.toString(36), event_id: ev.id, title, notes: ev.notes, all_day: !!ev.all_day,
+    cat_id: ev.cat_id || null, kind: ev.kind || null,
     start_at: new Date(occ).toISOString(), end_at: end != null ? new Date(end).toISOString() : null,
     start_local: ev.all_day ? localDay(occ) : localDateTime(occ),
     end_local: end != null ? (ev.all_day ? localDay(end) : localDateTime(end)) : null,
@@ -460,9 +475,12 @@ async function listEvents(env, url) {
   if (to - from > 400 * 864e5) to = from + 400 * 864e5;
   const toIso = new Date(to).toISOString();
   // Einmalige Termine im Zeitraum (mit Puffer für lange Termine) + alle wiederkehrenden, die vorher beginnen
+  const cat = url.searchParams.get("cat");
+  const catSql = cat && /^[a-z0-9]{8,40}$/.test(cat) ? " AND cat_id=?" : "";
+  const binds = [toIso, new Date(from - 864e5).toISOString()].concat(catSql ? [cat] : []);
   const rows = (await env.DB.prepare(
-    "SELECT * FROM events WHERE start_at < ? AND (recurrence IS NOT NULL OR COALESCE(end_at, start_at) >= ?) ORDER BY start_at"
-  ).bind(toIso, new Date(from - 864e5).toISOString()).all()).results || [];
+    "SELECT * FROM events WHERE start_at < ? AND (recurrence IS NOT NULL OR COALESCE(end_at, start_at) >= ?)" + catSql + " ORDER BY start_at"
+  ).bind(...binds).all()).results || [];
   const out = [];
   for (const ev of rows) {
     const start = Date.parse(ev.start_at);
@@ -484,20 +502,27 @@ async function saveEvent(request, env, me, id, bg) {
   if (id) {
     existing = await env.DB.prepare("SELECT * FROM events WHERE id=?").bind(id).first();
     if (!existing) return err(404, "Termin nicht gefunden");
+    if (existing.kind === "birthday") return err(400, "Den Geburtstag bitte im Katzen-Profil ändern");
   }
   const users = await allUsers(env);
   const v = parseEventInput(b, existing);
   if (v.for_user && !users.some((u) => u.id === v.for_user)) return err(400, "Unbekannte Person");
+  let catName = null;
+  if (v.cat_id) {
+    const c = await env.DB.prepare("SELECT name FROM cats WHERE id=?").bind(v.cat_id).first();
+    if (!c) return err(400, "Unbekannte Katze");
+    catName = c.name;
+  }
   const t = nowIso();
   const next_remind_at = remindSchedule(v);
   if (!id) {
     id = newId();
-    await env.DB.prepare(`INSERT INTO events (id,title,notes,start_at,end_at,all_day,created_by,for_user,remind_minutes,next_remind_at,recurrence,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .bind(id, v.title, v.notes, v.start_at, v.end_at, v.all_day, me.id, v.for_user, v.remind_minutes, next_remind_at, v.recurrence, t, t).run();
+    await env.DB.prepare(`INSERT INTO events (id,title,notes,start_at,end_at,all_day,created_by,for_user,remind_minutes,next_remind_at,recurrence,cat_id,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(id, v.title, v.notes, v.start_at, v.end_at, v.all_day, me.id, v.for_user, v.remind_minutes, next_remind_at, v.recurrence, v.cat_id, t, t).run();
   } else {
-    await env.DB.prepare(`UPDATE events SET title=?,notes=?,start_at=?,end_at=?,all_day=?,for_user=?,remind_minutes=?,next_remind_at=?,recurrence=?,updated_at=? WHERE id=?`)
-      .bind(v.title, v.notes, v.start_at, v.end_at, v.all_day, v.for_user, v.remind_minutes, next_remind_at, v.recurrence, t, id).run();
+    await env.DB.prepare(`UPDATE events SET title=?,notes=?,start_at=?,end_at=?,all_day=?,for_user=?,remind_minutes=?,next_remind_at=?,recurrence=?,cat_id=?,updated_at=? WHERE id=?`)
+      .bind(v.title, v.notes, v.start_at, v.end_at, v.all_day, v.for_user, v.remind_minutes, next_remind_at, v.recurrence, v.cat_id, t, id).run();
   }
   await bumpEvents(env);
   const ev = await env.DB.prepare("SELECT * FROM events WHERE id=?").bind(id).first();
@@ -509,7 +534,7 @@ async function saveEvent(request, env, me, id, bg) {
       const changed = !!existing;
       await notifyUsers(env, to, {
         title: (changed ? "📅 Termin geändert: " : "📅 Neuer Termin: ") + ev.title,
-        body: humanWhen(Date.parse(ev.start_at), !!ev.all_day) + " · von " + me.name,
+        body: humanWhen(Date.parse(ev.start_at), !!ev.all_day) + (catName ? " · für " + catName : "") + " · von " + me.name,
         channel: "events", tag: "event-" + ev.id, data: { type: "event", id: ev.id, day: localDay(Date.parse(ev.start_at)) },
       });
     })());
@@ -520,6 +545,7 @@ async function saveEvent(request, env, me, id, bg) {
 async function deleteEvent(env, me, id, bg) {
   const ev = await env.DB.prepare("SELECT * FROM events WHERE id=?").bind(id).first();
   if (!ev) return err(404, "Termin nicht gefunden");
+  if (ev.kind === "birthday") return err(400, "Den Geburtstag bitte im Katzen-Profil entfernen");
   await env.DB.prepare("DELETE FROM events WHERE id=?").bind(id).run();
   await bumpEvents(env);
   bg((async () => {
@@ -563,7 +589,7 @@ export async function runReminders(env, nowMs = Date.now()) {
     if (!cur || nowMs - at > 6 * 3600e3) continue; // zu spät (z. B. Ausfall) -> nicht mehr erinnern
     const to = ev.for_user ? [ev.for_user] : users.map((u) => u.id);
     const r = await notifyUsers(env, to, {
-      title: "⏰ " + ev.title,
+      title: "⏰ " + occurrenceOut(ev, cur.occ).title,
       body: leadText(ev.remind_minutes, !!ev.all_day) + " · " + humanWhen(cur.occ, !!ev.all_day) + (ev.notes ? "\n" + clip(ev.notes, 100) : ""),
       channel: "events", tag: "remind-" + ev.id, data: { type: "event", id: ev.id, day: localDay(cur.occ) },
     });

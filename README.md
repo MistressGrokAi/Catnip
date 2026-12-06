@@ -6,7 +6,10 @@ Tag/Woche/Monat/Liste immer sichtbar) mit **Katzen-Pflege**: Futter, Katzenklo, 
 Regeln (täglich, wöchentlich, alle 2 Wochen, monatlich, alle n Tage), **Ampel** (Futter: 6 h gelb, 8 h rot,
 10 h schwarz; Ruhezeit 22–10 Uhr meldet nichts – auch nicht nachträglich), Katzenklo-Zustand, Katzen-Status
 („im Zimmer“, „im Flur“ …), **Miau**-Benachrichtigung mit eigenem Ton, **Statusleiste** wie bei Wetter-Apps
-(Android), Termine wie Impfungen unter „Demnächst“. Dazu **Chat** (Text, Fotos, Antworten, Gelesen-Häkchen),
+(Android), Termine wie Impfungen unter „Demnächst“. Reiter **Katzen**: Profil pro Katze mit Foto, eigenen
+Status-Optionen, Steckbrief (Geburtstag, Rasse, Chip, Tierarzt, Futter …), **Gesundheit** (Krankheiten,
+Medikamente, Allergien, Impfungen, Tierarzt, Gewicht, Notizen), eigenen Pflege-Aufgaben und Terminen – die
+Termine einer Katze und ihr Geburtstag (automatisch, jährlich, Erinnerung 9 Uhr) stehen im Kalender. Dazu **Chat** (Text, Fotos, Antworten, Gelesen-Häkchen),
 **Push-Benachrichtigungen** und **Updates direkt aus der App**.
 
 ## Aufbau
@@ -30,6 +33,7 @@ Kontoname nirgends vorkommt – sonst schlägt der Build fehl.
 |---|---|
 | `src/api.js` | gesamte API + Erinnerungen (`runReminders`) |
 | `src/care.js` | Pflege: Katzen, Aufgaben, Einträge, Ampel-Meldungen (`runCare`), Statusleiste, Miau |
+| `cat_records` (D1) | Gesundheits-Einträge pro Katze; Geburtstage sind Termine mit `kind='birthday'` (nur im Katzen-Profil änderbar) |
 | `public/care.js` | Rechenregeln (fällig, Ampel, Ruhezeit, Katzenklo) – gemeinsam für Server und App |
 | `care_counts` (D1) | **nur im Backend:** wie oft wer welche Aufgabe eingetragen hat – nur ein Zähler pro Person und Aufgabe, ohne Zeitpunkt. Die App zeigt das nirgends an, es gibt auch keine API dafür. Ansehen: Cloudflare → D1 → `catnip-db` → `care_counts` |
 | `migrations/` | Datenbank-Änderungen für bestehende Installationen (`wrangler d1 execute catnip-db --remote --file …`) |

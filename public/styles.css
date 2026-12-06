@@ -386,3 +386,60 @@ hr.sep { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
 .dotbadge { min-width: 10px; width: 10px; height: 10px; padding: 0; top: 6px; }
 .more .switch { display: flex; align-items: center; justify-content: space-between; font-weight: 500; }
 .more .switch input { width: 22px; height: 22px; accent-color: var(--accent); }
+
+/* ---------- Katzen ---------- */
+.cats-head { flex-direction: row !important; align-items: center !important; gap: 6px !important; padding: 8px 10px !important; }
+.cats-title { flex: 1; margin: 0; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#cats-back { font-size: 26px; }
+.catsv { overflow-y: auto; flex: 1; padding: 10px 10px 40px; }
+.cat-av { width: 52px; height: 52px; border-radius: 50%; flex: none; display: grid; place-items: center; font-size: 28px;
+  background: color-mix(in srgb, var(--cc, #7c5cbf) 35%, var(--bg3)); border: 2px solid var(--cc, #7c5cbf); }
+img.cat-av { object-fit: cover; border-color: var(--line); background: var(--bg3); }
+.cat-av.big { width: 88px; height: 88px; font-size: 46px; }
+.cat-emo.ph { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; }
+span.cat-emo { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 22px;
+  background: color-mix(in srgb, var(--cc, #7c5cbf) 30%, var(--bg3)); }
+.cat-card { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; background: var(--bg2); border-radius: 16px;
+  padding: 12px; margin-bottom: 10px; box-shadow: var(--shadow); }
+.cat-card-txt { flex: 1; display: grid; gap: 3px; min-width: 0; }
+.cat-card-txt b { font-size: 17px; }
+.cat-card-txt small { color: var(--muted); font-size: 13px; }
+.cat-card .cat-next { color: var(--fg); opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chev { color: var(--muted); font-size: 24px; }
+.cat-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--danger) 22%, var(--bg3)); }
+.cat-hero { display: flex; align-items: center; gap: 14px; padding: 4px 2px 6px; }
+.cat-hero-av { position: relative; padding: 0; border-radius: 50%; }
+.cat-hero-av .cam { position: absolute; right: -2px; bottom: -2px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--bg3); border: 2px solid var(--bg); font-size: 14px; }
+.cat-hero-txt { min-width: 0; }
+.cat-hero-txt h2 { margin: 0 0 4px; font-size: 24px; }
+.cat-hero-txt p { margin: 0 0 2px; font-size: 14px; }
+h3.sec { display: flex; align-items: center; gap: 8px; }
+.sec-sub { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.sec-btn { margin-left: auto; text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 600; color: var(--accent); padding: 4px 2px; }
+.ghost-pill { background: transparent; border: 1.5px dashed var(--line); color: var(--muted); }
+.recs { display: grid; gap: 6px; margin-bottom: 8px; }
+.rec { display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; background: var(--bg2); border-radius: 14px; padding: 10px 12px; box-shadow: var(--shadow); }
+.rec-ico { font-size: 22px; line-height: 1.2; }
+.rec-txt { display: grid; gap: 2px; min-width: 0; }
+.rec-txt small { color: var(--muted); font-size: 13px; }
+.rec-txt .rec-note { color: var(--fg); opacity: .8; white-space: pre-wrap; }
+.rec-more { margin: 4px 0 8px; }
+.rec-more summary { color: var(--accent); font-size: 14px; padding: 6px 2px; cursor: pointer; }
+.rec-more .recs { margin-top: 6px; }
+.kv-card { padding: 4px 14px; }
+.kv { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+.kv:last-child { border-bottom: 0; }
+.kv span:first-child { color: var(--muted); flex: none; }
+.kv span:last-child { text-align: right; white-space: pre-wrap; min-width: 0; overflow-wrap: anywhere; }
+.kv-card > .muted { display: block; padding: 10px 0; }
+.x-in { margin-left: 4px; color: var(--muted); font-size: 12px; padding: 0 2px; }
+.act-label { display: block; padding: 13px 12px; border-radius: 12px; font-size: 16px; cursor: pointer; }
+.act-label:hover { background: var(--bg3); }
+.sheet-cat { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+.sheet-cat h3 { margin: 0; }
+.sheet-cat .cat-av { width: 44px; height: 44px; font-size: 24px; }
+.cc-cat { font-weight: 400; color: var(--muted); font-size: 14px; }
+.wd-cat { opacity: .7; }
+#rf-kind .pill { font-size: 13px; padding: 7px 10px; }

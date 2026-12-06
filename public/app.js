@@ -22,6 +22,7 @@
     cal: { y: 0, m: 0, sel: null, day: null, mode: "day", events: [], list: [], week: null, wk: null, wkEvents: [], dayEvents: [], upcoming: [] },
     care: null,
     careWorst: 0,
+    cats: { list: [], records: [], events: [], sel: null, loaded: false, resetScroll: false },
     statusOn: localStorage.getItem("catnip_status") !== "0",
     push: { fcm: false, webpush: false, vapid: null },
     syncing: false,
@@ -134,15 +135,17 @@
 
   // ---------- Reiter ----------
   function showTab(tab) {
-    if (!["chat", "cal", "more"].includes(tab)) tab = "cal";
+    if (!["chat", "cal", "cats", "more"].includes(tab)) tab = "cal";
     S.tab = tab;
     localStorage.setItem("catnip_tab", tab);
     $("view-chat").hidden = tab !== "chat";
     $("view-cal").hidden = tab !== "cal";
+    $("view-cats").hidden = tab !== "cats";
     $("view-more").hidden = tab !== "more";
     document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
     if (tab === "chat") { scrollToBottom(); markRead(); }
     if (tab === "cal") loadCalendar();
+    if (tab === "cats") { renderCats(); loadCats(); }
     if (tab === "more") { refreshPushState(); renderVersion(); renderStatusCard(); }
     $("care-badge").hidden = !(S.careWorst >= 2 && tab !== "cal");
     schedule();
@@ -177,6 +180,7 @@
       setBadge(d.unread);
       if (S.tab === "chat" && changed) markRead();
       if (S.eventsRev !== null && d.events_rev !== S.eventsRev && S.tab === "cal") loadCalendar();
+      if (S.tab === "cats" && $("sheet").hidden && document.visibilityState === "visible") loadCats();
       S.eventsRev = d.events_rev;
     } finally {
       S.syncing = false;
@@ -545,9 +549,11 @@
   function evHtml(e, showDay) {
     const color = e.for_user ? colorOf(e.for_user) : colorOf(e.created_by);
     const forWho = e.for_user ? "für " + user(e.for_user).name : "für beide";
-    const extras = [forWho];
+    const cat = e.cat_id && catById(e.cat_id);
+    const extras = cat ? [(cat.emoji || "🐈") + " " + cat.name] : [];
+    if (e.kind !== "birthday") extras.push(forWho);
     if (e.recurrence) extras.push("🔁 " + REC_LABEL[e.recurrence]);
-    if (e.remind_minutes != null) extras.push("⏰ " + (REMIND_LABEL[e.remind_minutes] || e.remind_minutes + " Min"));
+    if (e.remind_minutes != null) extras.push("⏰ " + (e.all_day && Number(e.remind_minutes) === 0 ? "am Tag um 9 Uhr" : REMIND_LABEL[e.remind_minutes] || e.remind_minutes + " Min"));
     return '<button class="ev" data-ev="' + esc(e.event_id) + '" data-occ="' + esc(e.id) + '"><span class="bar" style="background:' + esc(color) + '"></span><span>' +
       '<div class="when">' + esc((showDay ? dayLabel(e.day) + " · " : "") + whenText(e)) + '</div><div class="t">' + esc(e.title) + "</div>" +
       '<div class="who">' + esc(extras.join(" · ")) + "</div></span></button>";
@@ -612,10 +618,12 @@
     return S.cal.events.concat(S.cal.list, S.cal.wkEvents, S.cal.dayEvents, S.cal.upcoming).find((e) => e.event_id === eventId);
   }
   document.addEventListener("click", (e) => {
-    const b = e.target.closest(".ev[data-ev]");
+    const b = e.target.closest(".ev[data-ev], .wd-ev[data-ev]");
     if (!b) return;
-    const ev = findEvent(b.dataset.ev);
-    if (ev) eventForm(ev);
+    const ev = findEvent(b.dataset.ev) || S.cats.events.find((x) => x.event_id === b.dataset.ev);
+    if (!ev) return;
+    if (ev.kind === "birthday" && ev.cat_id) { closeSheet(); return openCat(ev.cat_id); }
+    eventForm(ev);
   });
   $("add-event").addEventListener("click", () => eventForm(null));
 
@@ -623,6 +631,11 @@
     const isNew = !ev;
     const day = S.cal.formDay || (S.cal.mode === "month" ? S.cal.sel : S.cal.mode === "day" ? S.cal.day : todayKey());
     S.cal.formDay = null;
+    const formCat = ev ? ev.cat_id || "" : S.cal.formCat || "";
+    S.cal.formCat = null;
+    const cats = allCats();
+    const catOpts = '<option value="">–</option>' + cats.map((c) => '<option value="' + esc(c.id) + '">' + esc((c.emoji || "🐈") + " " + c.name) + "</option>").join("") +
+      (formCat && !catById(formCat) ? '<option value="' + esc(formCat) + '">(entfernte Katze)</option>' : "");
     const start = ev ? ev.series_start_local : day + "T" + nextHalfHour();
     const end = ev ? ev.series_end_local : null;
     const allDay = ev ? ev.all_day : false;
@@ -639,7 +652,8 @@
       '<label class="switch">Ganztägig <input type="checkbox" name="all_day" /></label>' +
       '<div class="row"><label>Datum<input type="date" name="date" required /></label><label class="t-only">Uhrzeit<input type="time" name="time" /></label></div>' +
       '<div class="row"><label>Ende (Datum)<input type="date" name="end_date" /></label><label class="t-only">Ende (Uhrzeit)<input type="time" name="end_time" /></label></div>' +
-      '<label>Für<select name="for_user">' + forOpts + "</select></label>" +
+      (cats.length || formCat ? '<div class="row"><label>Für<select name="for_user">' + forOpts + '</select></label><label>Katze<select name="cat_id">' + catOpts + "</select></label></div>"
+        : '<label>Für<select name="for_user">' + forOpts + "</select></label>") +
       '<div class="row"><label>Erinnerung<select name="remind">' + remOpts + '</select></label><label>Wiederholung<select name="recurrence">' + recOpts + "</select></label></div>" +
       '<label>Notiz<textarea name="notes" maxlength="2000" placeholder="Optional"></textarea></label>' + by +
       '<div class="form-buttons">' + (isNew ? "" : '<button type="button" class="danger" id="ev-del">Löschen</button>') +
@@ -653,6 +667,7 @@
         f.end_date.value = end ? end.slice(0, 10) : "";
         f.end_time.value = end && !allDay ? end.slice(11, 16) : "";
         f.for_user.value = ev ? ev.for_user || "" : "";
+        if (f.cat_id) f.cat_id.value = formCat;
         f.remind.value = ev ? (ev.remind_minutes == null ? "" : String(ev.remind_minutes)) : (allDay ? "" : "30");
         f.recurrence.value = ev ? ev.recurrence || "" : "";
         f.notes.value = ev ? ev.notes || "" : "";
@@ -687,11 +702,13 @@
             end: endVal, for_user: f.for_user.value || null,
             remind_minutes: f.remind.value === "" ? null : Number(f.remind.value),
             recurrence: f.recurrence.value || null, notes: f.notes.value,
+            cat_id: f.cat_id ? f.cat_id.value || null : null,
           };
           try {
             await api(isNew ? "/api/events" : "/api/events/" + ev.event_id, { method: isNew ? "POST" : "PATCH", body: JSON.stringify(body) });
             closeSheet();
             toast(isNew ? "Termin angelegt ✓" : "Gespeichert ✓");
+            if (S.tab === "cats") { loadCats(); return; }
             if (S.cal.mode === "month") { S.cal.sel = body.start.slice(0, 10); S.cal.y = Number(S.cal.sel.slice(0, 4)); S.cal.m = Number(S.cal.sel.slice(5, 7)); }
             if (S.cal.mode === "week") S.cal.week = mondayOf(body.start.slice(0, 10));
             if (S.cal.mode === "day" && isNew && body.start.slice(0, 10) < S.cal.day) S.cal.day = body.start.slice(0, 10);
@@ -701,7 +718,7 @@
         const del = root.querySelector("#ev-del");
         if (del) del.addEventListener("click", async () => {
           if (!confirm(ev.recurrence ? "Termin mit allen Wiederholungen löschen?" : "Termin löschen?")) return;
-          try { await api("/api/events/" + ev.event_id, { method: "DELETE" }); closeSheet(); toast("Gelöscht"); loadCalendar(); }
+          try { await api("/api/events/" + ev.event_id, { method: "DELETE" }); closeSheet(); toast("Gelöscht"); if (S.tab === "cats") loadCats(); else loadCalendar(); }
           catch (err) { toast(err.message); }
         });
       }
@@ -780,7 +797,7 @@
   }
 
   function catChip(c) {
-    return '<button class="cat-chip" data-cat="' + esc(c.id) + '"><span class="cat-emo">' + esc(c.emoji || "🐈") + '</span><span class="cat-txt"><b>' + esc(c.name) +
+    return '<button class="cat-chip" data-cat="' + esc(c.id) + '">' + catAv(c, "cat-emo") + '<span class="cat-txt"><b>' + esc(c.name) +
       "</b><small>" + esc(c.status_text || "Status setzen") + "</small></span></button>";
   }
 
@@ -796,7 +813,7 @@
     const label = litter ? "Gereinigt" : "Erledigt";
     let h = '<div class="care-card' + (lv != null ? " " + LV_CLASS[lv] : "") + (litter ? " litter" : "") + '" data-task="' + esc(x.id) + '">' +
       '<div class="cc-head"><button class="cc-name" data-manual="' + esc(x.id) + '" aria-label="' + esc(x.name) + ': Eintrag mit Uhrzeit/Notiz"><span class="cc-ico">' + esc(x.icon || "✅") +
-      '</span><span class="cc-txt"><b>' + esc(x.name) + "</b><small>" + sub + "</small></span></button>" +
+      '</span><span class="cc-txt"><b>' + esc(x.name) + (x.cat_id && catById(x.cat_id) ? ' <span class="cc-cat">· ' + esc(catById(x.cat_id).name) + "</span>" : "") + "</b><small>" + sub + "</small></span></button>" +
       (isToday
         ? '<button class="cc-do" data-do="' + esc(x.id) + '" aria-label="' + esc(x.name) + ": " + label + '"><span>✓</span><small>' + label + "</small></button>"
         : '<button class="cc-do ghosty" data-manual="' + esc(x.id) + '" aria-label="Eintrag hinzufügen"><span>＋</span><small>Eintrag</small></button>') + "</div>";
@@ -903,65 +920,35 @@
   }
 
   function catSheet(cat) {
-    const isNew = !cat;
-    let emo = cat ? cat.emoji || "🐈" : "🐈";
+    if (!cat) return catProfileForm(null);
     const setStatus = async (text) => {
       try {
         await api("/api/cats/" + cat.id, { method: "PATCH", body: JSON.stringify({ status_text: text }) });
         closeSheet();
         toast(text ? cat.name + ": " + text : "Status entfernt");
         refreshDay();
+        if (S.cats.loaded) loadCats();
       } catch (err) { toast(err.message); }
     };
-    let top = "";
-    if (!isNew) {
-      top = '<p class="muted">Was ist gerade los? Ein Tipp genügt.</p><div class="pills">' +
-        CAT_STATUS.map((s) => '<button type="button" class="pill' + (cat.status_text === s ? " sel" : "") + '" data-st="' + esc(s) + '">' + esc(s) + "</button>").join("") + "</div>" +
-        '<form class="wl-add" id="cat-st"><input type="text" maxlength="60" placeholder="Eigener Status …" /><button class="primary small" type="submit">OK</button></form>' +
-        (cat.status_text ? '<p class="hint">Seit ' + esc(CC().clock(Date.parse(cat.status_at), Date.now())) +
-          ' · <button type="button" class="linkish" data-stclear>Status entfernen</button></p>' : "") + '<hr class="sep" />';
-    }
-    openSheet("<h3>" + (isNew ? "Neue Katze" : esc((cat.emoji || "🐈") + " " + cat.name)) + "</h3>" + top +
-      '<form class="form" id="cat-form"><label>Name<input type="text" name="name" maxlength="30" required placeholder="z. B. Feline" /></label>' +
-      '<label>Bild</label><div class="chips" id="cat-emo">' + CAT_EMOJI.map((a) => '<button type="button" class="chip" data-a="' + a + '">' + a + "</button>").join("") + "</div>" +
-      '<div class="form-buttons">' + (isNew ? "" : '<button type="button" class="danger" id="cat-del">Entfernen</button>') +
-      '<button type="submit" class="primary">' + (isNew ? "Anlegen" : "Speichern") + "</button></div></form>",
+    const opts = catStatusOptions(cat);
+    openSheet('<div class="sheet-cat">' + catAv(cat) + "<h3>" + esc(cat.name) + "</h3></div>" +
+      '<p class="muted">Was ist gerade los? Ein Tipp genügt.</p><div class="pills">' +
+      opts.map((s) => '<button type="button" class="pill' + (cat.status_text === s ? " sel" : "") + '" data-st="' + esc(s) + '">' + esc(s) + "</button>").join("") + "</div>" +
+      '<form class="wl-add" id="cat-st"><input type="text" maxlength="60" placeholder="Eigener Status …" /><button class="primary small" type="submit">OK</button></form>' +
+      (cat.status_text ? '<p class="hint">Seit ' + esc(CC().clock(Date.parse(cat.status_at), Date.now())) +
+        ' · <button type="button" class="linkish" data-stclear>Status entfernen</button></p>' : "") +
+      '<div class="form-buttons"><button type="button" class="ghost" id="cat-prof">📋 Profil, Gesundheit & Termine ›</button></div>',
       (root) => {
-        const f = root.querySelector("#cat-form");
-        f.name.value = cat ? cat.name : "";
-        const mark = () => root.querySelectorAll("[data-a]").forEach((b) => b.classList.toggle("sel", b.dataset.a === emo));
-        mark();
-        root.querySelector("#cat-emo").addEventListener("click", (e) => { const b = e.target.closest("[data-a]"); if (b) { emo = b.dataset.a; mark(); } });
         root.querySelectorAll("[data-st]").forEach((b) => b.addEventListener("click", () => setStatus(b.dataset.st)));
         const clr = root.querySelector("[data-stclear]");
         if (clr) clr.addEventListener("click", () => setStatus(""));
         const own = root.querySelector("#cat-st");
-        if (own) own.addEventListener("submit", (e) => { e.preventDefault(); const v = own.querySelector("input").value.trim(); if (v) setStatus(v); });
-        f.addEventListener("submit", async (e) => {
-          e.preventDefault();
-          try {
-            await api(isNew ? "/api/cats" : "/api/cats/" + cat.id, { method: isNew ? "POST" : "PATCH", body: JSON.stringify({ name: f.name.value.trim(), emoji: emo }) });
-            closeSheet(); toast("Gespeichert ✓"); refreshDay();
-          } catch (err) { toast(err.message); }
-        });
-        const del = root.querySelector("#cat-del");
-        if (del) del.addEventListener("click", async () => {
-          if (!confirm(cat.name + " aus der Liste entfernen?")) return;
-          try { await api("/api/cats/" + cat.id, { method: "DELETE" }); closeSheet(); toast("Entfernt"); refreshDay(); } catch (err) { toast(err.message); }
-        });
+        own.addEventListener("submit", (e) => { e.preventDefault(); const v = own.querySelector("input").value.trim(); if (v) setStatus(v); });
+        root.querySelector("#cat-prof").addEventListener("click", () => { closeSheet(); openCat(cat.id); });
       });
   }
 
-  async function manageCats() {
-    if (!S.care) await loadDay().catch(() => {});
-    const cats = (S.care && S.care.cats) || [];
-    openSheet("<h3>Katzen</h3><div class=\"actions\">" + cats.map((c) => '<button data-c="' + esc(c.id) + '">' + esc((c.emoji || "🐈") + " " + c.name) +
-      (c.status_text ? ' <small class="muted">· ' + esc(c.status_text) + "</small>" : "") + "</button>").join("") + "</div>" +
-      '<div class="form-buttons"><button class="primary" id="cat-new">＋ Katze hinzufügen</button></div>', (root) => {
-        root.querySelectorAll("[data-c]").forEach((b) => b.addEventListener("click", () => catSheet(cats.find((c) => c.id === b.dataset.c))));
-        root.querySelector("#cat-new").addEventListener("click", () => catSheet(null));
-      });
-  }
+  function manageCats() { S.cats.sel = null; S.cats.resetScroll = true; showTab("cats"); }
 
   function ruleText(x) {
     const C = CC();
@@ -984,8 +971,10 @@
       });
   }
 
-  function taskForm(x) {
+  function taskForm(x, catId) {
     const isNew = !x;
+    const cats = allCats();
+    const taskCat = x ? x.cat_id || "" : catId || "";
     let icon = x ? x.icon || "✅" : "✅";
     let wds = x && x.weekdays ? String(x.weekdays).split(",").map(Number) : [];
     const recOpts = Object.entries(CC().RULES).map(([k, l]) => '<option value="' + k + '">' + l + "</option>").join("");
@@ -998,7 +987,10 @@
       '<div class="row"><label>Regel<select name="rec">' + recOpts + "</select></label>" +
       '<label class="n-only">Alle … Tage<input type="number" name="n" min="1" max="365" inputmode="numeric" /></label></div>' +
       '<div class="wd-only"><label>Wochentage</label><div class="chips" id="tf-wd">' + WD_SHORT.map((w, i) => '<button type="button" class="chip wd" data-wd="' + (i + 1) + '">' + w + "</button>").join("") + "</div></div>" +
-      "<label>Ab<input type=\"date\" name=\"start\" /></label>" +
+      (cats.length || taskCat ? '<div class="row"><label>Für Katze<select name="cat"><option value="">Alle / allgemein</option>' +
+        cats.map((c) => '<option value="' + esc(c.id) + '">' + esc((c.emoji || "🐈") + " " + c.name) + "</option>").join("") +
+        (taskCat && !catById(taskCat) ? '<option value="' + esc(taskCat) + '">(entfernte Katze)</option>' : "") +
+        '</select></label><label>Ab<input type="date" name="start" /></label></div>' : "<label>Ab<input type=\"date\" name=\"start\" /></label>") +
       '<label>Ampel: Stunden seit dem letzten Mal (leer = keine Ampel)</label>' +
       '<div class="row3"><label>🟡 Gelb<input type="number" name="warn" min="0" step="0.5" inputmode="decimal" /></label><label>🔴 Rot<input type="number" name="alarm" min="0" step="0.5" inputmode="decimal" /></label>' +
       '<label>⚫ Schwarz<input type="number" name="crit" min="0" step="0.5" inputmode="decimal" /></label></div>' +
@@ -1020,6 +1012,7 @@
         f.crit.value = x ? v(x.critical_h) : "";
         f.qs.value = x ? x.quiet_start || "" : "";
         f.qe.value = x ? x.quiet_end || "" : "";
+        if (f.cat) f.cat.value = taskCat;
         const sync = () => {
           root.querySelector(".n-only").style.visibility = f.rec.value === "every_n_days" ? "visible" : "hidden";
           root.querySelector(".wd-only").hidden = !(f.rec.value === "weekly" || f.rec.value === "biweekly");
@@ -1045,20 +1038,26 @@
             name: f.name.value.trim(), icon, kind: f.kind.value, times_per_day: f.times.value === "" ? 0 : Number(f.times.value),
             recurrence: f.rec.value, interval_n: Number(f.n.value) || 1, weekdays: wds.sort().join(","), start_date: f.start.value || todayKey(),
             warn_h: f.warn.value, alarm_h: f.alarm.value, critical_h: f.crit.value, quiet_start: f.qs.value, quiet_end: f.qe.value,
+            cat_id: f.cat ? f.cat.value || null : null,
           };
           try {
             await api(isNew ? "/api/care/tasks" : "/api/care/tasks/" + x.id, { method: isNew ? "POST" : "PATCH", body: JSON.stringify(body) });
             toast(isNew ? "Aufgabe angelegt ✓" : "Gespeichert ✓");
-            manageTasks();
-            refreshDay();
+            afterTaskChange();
           } catch (err) { toast(err.message); }
         });
         const del = root.querySelector("#tf-del");
         if (del) del.addEventListener("click", async () => {
           if (!confirm("„" + x.name + "“ löschen? Alte Einträge bleiben gespeichert.")) return;
-          try { await api("/api/care/tasks/" + x.id, { method: "DELETE" }); toast("Gelöscht"); manageTasks(); refreshDay(); } catch (err) { toast(err.message); }
+          try { await api("/api/care/tasks/" + x.id, { method: "DELETE" }); toast("Gelöscht"); afterTaskChange(); } catch (err) { toast(err.message); }
         });
       });
+  }
+
+  async function afterTaskChange() {
+    if (S.tab === "cats") { closeSheet(); await refreshDay(); renderCats(); return; }
+    manageTasks();
+    refreshDay();
   }
 
   $("cal-day").addEventListener("click", (e) => {
@@ -1073,7 +1072,7 @@
     }
     if ((b = g("[data-manual]"))) return logForm(b.dataset.manual, null);
     if ((b = g("[data-cat]"))) return catSheet(S.care.cats.find((c) => c.id === b.dataset.cat));
-    if (g("[data-catadd]")) return catSheet(null);
+    if (g("[data-catadd]")) return catProfileForm(null);
     if (g("[data-newev]")) { S.cal.formDay = S.cal.day; return eventForm(null); }
     if (g("[data-managetasks]")) return manageTasks();
   });
@@ -1146,6 +1145,356 @@
   $("miau-btn").addEventListener("click", (e) => sendMiau(e.currentTarget));
   $("nudge-btn").addEventListener("click", (e) => sendMiau(e.currentTarget));
 
+  // ---------- Katzen: Liste und Profil ----------
+  const REC_KINDS = {
+    illness: ["🤒", "Krankheit", "z. B. Katzenschnupfen"],
+    medication: ["💊", "Medikament", "z. B. Antibiotikum 2× täglich"],
+    allergy: ["🌾", "Allergie", "z. B. Hühnchen"],
+    vaccination: ["💉", "Impfung", "z. B. Katzenseuche + Schnupfen"],
+    vet: ["🩺", "Tierarzt", "z. B. Kontrolle, Zähne"],
+    weight: ["⚖️", "Gewicht", ""],
+    note: ["📝", "Notiz", "Alles andere"],
+  };
+  const ONGOING = ["illness", "medication", "allergy"];
+  const CAT_COLORS = ["#e8913a", "#7c5cbf", "#e0679a", "#3fa56f", "#3d8bd9", "#a0703b", "#8a8f98", "#d0443e"];
+  const INFO_FIELDS = [["sex", "Geschlecht"], ["neutered", "Kastriert"], ["breed", "Rasse"], ["coat", "Fellfarbe"], ["chip", "Chipnummer"], ["vet", "Tierarzt"], ["food", "Futter"], ["notes", "Notizen"]];
+  const fmtD = (k) => (k ? Number(k.slice(8)) + "." + Number(k.slice(5, 7)) + "." + k.slice(0, 4) : "");
+  const fmtDM2 = (k) => Number(k.slice(8)) + "." + Number(k.slice(5, 7)) + ".";
+
+  function allCats() { return S.cats.list.length ? S.cats.list : (S.care && S.care.cats) || []; }
+  function catById(id) { return allCats().find((c) => c.id === id) || null; }
+  const photoUrl = (id) => "/api/images/" + encodeURIComponent(id) + "/raw?t=" + encodeURIComponent(S.token);
+  function catAv(c, cls) {
+    return c.photo_id ? '<img class="' + (cls || "cat-av") + ' ph" alt="" src="' + esc(photoUrl(c.photo_id)) + '" />'
+      : '<span class="' + (cls || "cat-av") + '" style="--cc:' + esc(c.color || "#7c5cbf") + '">' + esc(c.emoji || "🐈") + "</span>";
+  }
+  function catStatusOptions(c) { return Array.isArray(c.status_options) && c.status_options.length ? c.status_options : CAT_STATUS; }
+
+  function ageText(b) {
+    if (!b) return "";
+    const t = todayKey();
+    let y = Number(t.slice(0, 4)) - Number(b.slice(0, 4)), m = Number(t.slice(5, 7)) - Number(b.slice(5, 7));
+    if (t.slice(8) < b.slice(8)) m--;
+    if (m < 0) { y--; m += 12; }
+    if (y >= 1) return y + (y === 1 ? " Jahr" : " Jahre") + (y < 3 && m ? ", " + m + (m === 1 ? " Monat" : " Monate") : "");
+    if (m >= 1) return m + (m === 1 ? " Monat" : " Monate");
+    const d = Math.round((keyToUtcDate(t) - keyToUtcDate(b)) / 864e5);
+    return d >= 14 ? Math.floor(d / 7) + " Wochen" : d + (d === 1 ? " Tag" : " Tage");
+  }
+  function birthdayText(b) {
+    const t = todayKey();
+    let next = t.slice(0, 4) + b.slice(4);
+    if (b.slice(5) === "02-29" && !(Number(t.slice(0, 4)) % 4 === 0)) next = t.slice(0, 4) + "-02-28";
+    if (next < t) next = (Number(t.slice(0, 4)) + 1) + next.slice(4);
+    const days = Math.round((keyToUtcDate(next) - keyToUtcDate(t)) / 864e5);
+    const age = Number(next.slice(0, 4)) - Number(b.slice(0, 4));
+    return "🎂 " + fmtD(b) + (days === 0 ? " · heute " + age + "! 🎉" : " · wird " + age + " in " + days + (days === 1 ? " Tag" : " Tagen"));
+  }
+  const isActiveRec = (r) => ONGOING.includes(r.kind) && (!r.end_date || r.end_date >= todayKey());
+  const recsOf = (id) => S.cats.records.filter((r) => r.cat_id === id);
+
+  async function loadCats() {
+    const t = todayKey();
+    try {
+      const [d, ev] = await Promise.all([api("/api/cats"), api("/api/events?from=" + t + "&to=" + addDays(t, 366))]);
+      S.cats.list = d.cats;
+      S.cats.records = d.records;
+      S.cats.events = ev.events;
+      S.cats.loaded = true;
+      if (S.cats.sel && !catById(S.cats.sel)) S.cats.sel = null;
+    } catch (e) { toast("Katzen: " + e.message); }
+    if (S.tab === "cats") renderCats();
+  }
+  function catEvents(id) {
+    const seen = new Set();
+    return S.cats.events.filter((e) => e.cat_id === id && !seen.has(e.event_id) && seen.add(e.event_id));
+  }
+
+  function renderCats() {
+    const box = $("cats-view");
+    const sel = S.cats.sel && catById(S.cats.sel);
+    $("cats-back").hidden = !sel;
+    $("cats-title").textContent = sel ? sel.name : "Katzen";
+    $("cats-add").hidden = !!sel;
+    const scroll = box.scrollTop;
+    box.innerHTML = sel ? catDetailHtml(sel) : catListHtml();
+    box.scrollTop = S.cats.resetScroll ? 0 : scroll;
+    S.cats.resetScroll = false;
+  }
+
+  function catListHtml() {
+    const cats = S.cats.list;
+    if (!S.cats.loaded) return '<div class="ev-empty" style="padding:24px">Lädt …</div>';
+    if (!cats.length) return '<div class="ev-empty" style="padding:24px">Noch keine Katzen. Tippe auf „＋ Katze“.</div>';
+    return cats.map((c) => {
+      const info = c.info || {};
+      const bits = [ageText(c.birthday), info.sex === "w" ? "♀" : info.sex === "m" ? "♂" : "", c.status_text || ""].filter(Boolean);
+      const act = recsOf(c.id).filter(isActiveRec);
+      const nx = catEvents(c.id)[0];
+      return '<button class="cat-card" data-open="' + esc(c.id) + '">' + catAv(c) + '<span class="cat-card-txt"><b>' + esc(c.name) + "</b>" +
+        (bits.length ? "<small>" + esc(bits.join(" · ")) + "</small>" : "") +
+        (act.length ? '<span class="cat-tags">' + act.map((r) => '<span class="tag">' + esc(REC_KINDS[r.kind][0] + " " + r.title) + "</span>").join("") + "</span>" : "") +
+        (nx ? '<small class="cat-next">📅 ' + esc(dayLabel(nx.day) + (nx.all_day ? "" : " " + nx.start_local.slice(11)) + " · " + nx.title) + "</small>" : "") +
+        '</span><span class="chev">›</span></button>';
+    }).join("");
+  }
+
+  function recRow(r) {
+    const k = REC_KINDS[r.kind] || REC_KINDS.note;
+    let when = fmtD(r.start_date);
+    if (ONGOING.includes(r.kind)) when = r.end_date ? fmtDM2(r.start_date) + " – " + fmtD(r.end_date) : "seit " + fmtD(r.start_date);
+    const val = r.kind === "weight" && r.value != null ? String(r.value).replace(".", ",") + " kg" : "";
+    return '<button class="rec" data-rec="' + esc(r.id) + '"><span class="rec-ico">' + k[0] + '</span><span class="rec-txt"><b>' +
+      esc(r.kind === "weight" ? val : r.title) + "</b><small>" + esc(k[1] + " · " + when) + "</small>" +
+      (r.notes ? '<small class="rec-note">' + esc(r.notes) + "</small>" : "") + "</span></button>";
+  }
+
+  function catDetailHtml(c) {
+    const info = c.info || {};
+    const recs = recsOf(c.id);
+    const active = recs.filter(isActiveRec);
+    const weights = recs.filter((r) => r.kind === "weight" && r.value != null);
+    const sub = [ageText(c.birthday), info.sex === "w" ? "♀ weiblich" : info.sex === "m" ? "♂ männlich" : "", weights[0] ? "⚖️ " + String(weights[0].value).replace(".", ",") + " kg" : ""].filter(Boolean);
+    let h = '<div class="cat-hero"><button class="cat-hero-av" data-photo aria-label="Foto ändern">' + catAv(c, "cat-av big") + '<span class="cam">📷</span></button>' +
+      '<div class="cat-hero-txt"><h2>' + esc(c.name) + "</h2>" + (sub.length ? "<p>" + esc(sub.join(" · ")) + "</p>" : "") +
+      (c.birthday ? '<p class="muted">' + esc(birthdayText(c.birthday)) + "</p>" : "") + "</div></div>";
+    // Status
+    const opts = catStatusOptions(c);
+    h += '<h3 class="sec">Status' + (c.status_text ? ' <span class="sec-sub">seit ' + esc(CC().clock(Date.parse(c.status_at), Date.now())) + "</span>" : "") +
+      '<button class="sec-btn" data-stopts>✎ Optionen</button></h3><div class="pills">' +
+      opts.map((s) => '<button class="pill' + (c.status_text === s ? " sel" : "") + '" data-setst="' + esc(s) + '">' + esc(s) + "</button>").join("") +
+      (c.status_text && !opts.includes(c.status_text) ? '<button class="pill sel" data-setst="' + esc(c.status_text) + '">' + esc(c.status_text) + "</button>" : "") +
+      '<button class="pill ghost-pill" data-stcustom>＋ Eigener</button>' + (c.status_text ? '<button class="pill ghost-pill" data-setst="">✕ Kein Status</button>' : "") + "</div>";
+    // Gesundheit
+    h += '<h3 class="sec">Gesundheit<button class="sec-btn" data-recnew>＋ Eintrag</button></h3>';
+    h += active.length ? '<div class="recs">' + active.map(recRow).join("") + "</div>" : '<div class="ev-empty">Nichts Aktuelles – keine Krankheit, kein Medikament. 💚</div>';
+    const rest = recs.filter((r) => !isActiveRec(r));
+    if (rest.length) h += '<details class="rec-more"><summary>Verlauf: Impfungen, Tierarzt, Gewicht, Notizen … (' + rest.length + ")</summary><div class=\"recs\">" + rest.map(recRow).join("") + "</div></details>";
+    // Termine
+    const evs = catEvents(c.id);
+    h += '<h3 class="sec">Termine<button class="sec-btn" data-catev>＋ Termin</button></h3>' +
+      (evs.length ? evs.slice(0, 10).map((e) => evHtml(e, true)).join("") : '<div class="ev-empty">Keine Termine. Impfung, Tierarzt … hier eintragen – sie stehen dann auch im Kalender.</div>');
+    // Pflege
+    const tasks = ((S.care && S.care.tasks) || []).filter((x) => x.cat_id === c.id);
+    h += '<h3 class="sec">Pflege-Aufgaben<button class="sec-btn" data-cattask>＋ Aufgabe</button></h3>' +
+      (tasks.length ? '<div class="recs">' + tasks.map((x) => '<button class="rec" data-task-edit="' + esc(x.id) + '"><span class="rec-ico">' + esc(x.icon || "✅") +
+        '</span><span class="rec-txt"><b>' + esc(x.name) + "</b><small>" + esc(ruleText(x)) + "</small></span></button>").join("") + "</div>"
+        : '<div class="ev-empty">Keine eigenen Aufgaben (z. B. Augentropfen nur für ' + esc(c.name) + ").</div>");
+    // Steckbrief
+    const rows = INFO_FIELDS.filter(([k]) => info[k]).map(([k, l]) => {
+      let v = info[k];
+      if (k === "sex") v = v === "w" ? "weiblich" : v === "m" ? "männlich" : v;
+      if (k === "neutered") v = v === "ja" ? "ja" : v === "nein" ? "nein" : v;
+      return '<div class="kv"><span>' + esc(l) + "</span><span>" + esc(v) + "</span></div>";
+    });
+    if (c.birthday) rows.unshift('<div class="kv"><span>Geburtstag</span><span>' + esc(fmtD(c.birthday)) + "</span></div>");
+    h += '<h3 class="sec">Steckbrief<button class="sec-btn" data-catedit>✎ Bearbeiten</button></h3><div class="card kv-card">' +
+      (rows.length ? rows.join("") : '<span class="muted">Noch leer – Geburtstag, Rasse, Chipnummer, Tierarzt, Futter …</span>') + "</div>";
+    return h;
+  }
+
+  async function setCatStatus(c, text) {
+    try {
+      await api("/api/cats/" + c.id, { method: "PATCH", body: JSON.stringify({ status_text: text }) });
+      toast(text ? c.name + ": " + text : "Status entfernt");
+     
+      await Promise.all([loadCats(), S.care ? refreshDay() : null]);
+    } catch (e) { toast(e.message); }
+  }
+
+  $("cats-view").addEventListener("click", async (e) => {
+    const g = (sel) => e.target.closest(sel);
+    let b;
+    if ((b = g("[data-open]"))) { S.cats.sel = b.dataset.open; S.cats.resetScroll = true; renderCats(); return; }
+    const c = S.cats.sel && catById(S.cats.sel);
+    if (!c) return;
+    if ((b = g("[data-setst]"))) return setCatStatus(c, b.dataset.setst);
+    if (g("[data-stcustom]")) {
+      const v = prompt("Status für " + c.name + ":", "");
+      if (v && v.trim()) setCatStatus(c, v.trim());
+      return;
+    }
+    if (g("[data-stopts]")) return statusOptionsForm(c);
+    if (g("[data-recnew]")) return recordForm(c, null);
+    if ((b = g("[data-rec]"))) return recordForm(c, S.cats.records.find((r) => r.id === b.dataset.rec));
+    if (g("[data-catev]")) { S.cal.formCat = c.id; S.cal.formDay = todayKey(); return eventForm(null); }
+    if (g("[data-cattask]")) return taskForm(null, c.id);
+    if ((b = g("[data-task-edit]"))) { const x = ((S.care && S.care.tasks) || []).find((t) => t.id === b.dataset.taskEdit); if (x) taskForm(x); return; }
+    if (g("[data-catedit]")) return catProfileForm(c);
+    if (g("[data-photo]")) return pickCatPhoto(c);
+  });
+  $("cats-back").addEventListener("click", () => { S.cats.sel = null; S.cats.resetScroll = true; renderCats(); });
+  $("cats-add").addEventListener("click", () => catProfileForm(null));
+  function openCat(id) { S.cats.sel = id; S.cats.resetScroll = true; if (S.tab === "cats") { renderCats(); loadCats(); } else showTab("cats"); }
+
+  function pickCatPhoto(c) {
+    openSheet("<h3>Foto von " + esc(c.name) + "</h3><div class=\"actions\">" +
+      '<label class="act-label">📷 Foto auswählen<input type="file" accept="image/*" id="cat-photo-in" hidden /></label>' +
+      (c.photo_id ? '<button class="danger-text" id="cat-photo-del">🗑️ Foto entfernen (Emoji anzeigen)</button>' : "") + "</div>", (root) => {
+        root.querySelector("#cat-photo-in").addEventListener("change", async (e) => {
+          const f = e.target.files && e.target.files[0];
+          if (!f) return;
+          closeSheet(); toast("Foto wird hochgeladen …", 8000);
+          try {
+            const blob = await shrinkImage(f);
+            const res = await fetch("/api/images", { method: "POST", headers: { authorization: "Bearer " + S.token, "content-type": blob.type || "image/jpeg" }, body: blob });
+            const up = await res.json();
+            if (!res.ok) throw new Error(up.error || "Upload fehlgeschlagen");
+            await api("/api/cats/" + c.id, { method: "PATCH", body: JSON.stringify({ photo_id: up.image_id }) });
+            toast("Foto gespeichert ✓");
+           
+            loadCats(); if (S.care) refreshDay();
+          } catch (err) { toast("Foto: " + err.message); }
+        });
+        const del = root.querySelector("#cat-photo-del");
+        if (del) del.addEventListener("click", async () => {
+          try { await api("/api/cats/" + c.id, { method: "PATCH", body: JSON.stringify({ photo_id: null }) }); closeSheet(); loadCats(); if (S.care) refreshDay(); }
+          catch (err) { toast(err.message); }
+        });
+      });
+  }
+
+  function catProfileForm(c) {
+    const isNew = !c;
+    const info = (c && c.info) || {};
+    let emo = c ? c.emoji || "🐈" : "🐈", col = c ? c.color || CAT_COLORS[0] : CAT_COLORS[S.cats.list.length % CAT_COLORS.length];
+    openSheet("<h3>" + (isNew ? "Neue Katze" : esc(c.name) + " – Steckbrief") + "</h3>" +
+      '<form class="form" id="cpf">' +
+      '<label>Name<input type="text" name="name" maxlength="30" required placeholder="z. B. Feline" /></label>' +
+      '<label>Symbol</label><div class="chips" id="cpf-emo">' + CAT_EMOJI.map((a) => '<button type="button" class="chip" data-a="' + a + '">' + a + "</button>").join("") + "</div>" +
+      '<label>Farbe</label><div class="chips" id="cpf-col">' + CAT_COLORS.map((x) => '<button type="button" class="chip color" data-c="' + x + '" style="background:' + x + '"></button>').join("") + "</div>" +
+      '<div class="row"><label>Geburtstag<input type="date" name="birthday" /></label>' +
+      '<label>Geschlecht<select name="sex"><option value="">–</option><option value="w">weiblich</option><option value="m">männlich</option></select></label></div>' +
+      '<div class="row"><label>Kastriert<select name="neutered"><option value="">–</option><option value="ja">ja</option><option value="nein">nein</option></select></label>' +
+      '<label>Rasse<input type="text" name="breed" maxlength="60" placeholder="z. B. EKH" /></label></div>' +
+      '<div class="row"><label>Fellfarbe<input type="text" name="coat" maxlength="60" placeholder="z. B. getigert" /></label>' +
+      '<label>Chipnummer<input type="text" name="chip" maxlength="40" inputmode="numeric" /></label></div>' +
+      '<label>Tierarzt<textarea name="vet" maxlength="200" placeholder="Praxis, Telefon …"></textarea></label>' +
+      '<label>Futter<textarea name="food" maxlength="300" placeholder="Sorte, Menge, was sie nicht mag …"></textarea></label>' +
+      '<label>Notizen<textarea name="notes" maxlength="2000" placeholder="Alles Wichtige über ' + esc(c ? c.name : "die Katze") + '"></textarea></label>' +
+      (isNew ? "" : '<p class="hint">Der Geburtstag steht automatisch jedes Jahr im Kalender.</p>') +
+      '<div class="form-buttons">' + (isNew ? "" : '<button type="button" class="danger" id="cpf-del">Entfernen</button>') +
+      '<button type="submit" class="primary">' + (isNew ? "Anlegen" : "Speichern") + "</button></div></form>",
+      (root) => {
+        const f = root.querySelector("#cpf");
+        f.name.value = c ? c.name : "";
+        f.birthday.value = c && c.birthday ? c.birthday : "";
+        f.birthday.max = todayKey();
+        for (const k of ["sex", "neutered", "breed", "coat", "chip", "vet", "food", "notes"]) f[k].value = info[k] || "";
+        const mark = () => {
+          root.querySelectorAll("[data-a]").forEach((b) => b.classList.toggle("sel", b.dataset.a === emo));
+          root.querySelectorAll("[data-c]").forEach((b) => b.classList.toggle("sel", b.dataset.c === col));
+        };
+        mark();
+        root.querySelector("#cpf-emo").addEventListener("click", (e) => { const b = e.target.closest("[data-a]"); if (b) { emo = b.dataset.a; mark(); } });
+        root.querySelector("#cpf-col").addEventListener("click", (e) => { const b = e.target.closest("[data-c]"); if (b) { col = b.dataset.c; mark(); } });
+        if (isNew) setTimeout(() => f.name.focus(), 150);
+        f.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const body = {
+            name: f.name.value.trim(), emoji: emo, color: col, birthday: f.birthday.value || null,
+            info: { sex: f.sex.value, neutered: f.neutered.value, breed: f.breed.value, coat: f.coat.value, chip: f.chip.value, vet: f.vet.value, food: f.food.value, notes: f.notes.value },
+          };
+          try {
+            const d = await api(isNew ? "/api/cats" : "/api/cats/" + c.id, { method: isNew ? "POST" : "PATCH", body: JSON.stringify(body) });
+            closeSheet();
+            toast(isNew ? body.name + " angelegt 🐈" : "Gespeichert ✓");
+            if (isNew) { S.cats.sel = d.cat.id; S.cats.resetScroll = true; }
+            if (S.tab !== "cats") showTab("cats"); else await loadCats();
+            if (S.care) refreshDay();
+          } catch (err) { toast(err.message); }
+        });
+        const del = root.querySelector("#cpf-del");
+        if (del) del.addEventListener("click", async () => {
+          if (!confirm(c.name + " entfernen? Gesundheits-Einträge bleiben gespeichert, der Geburtstag verschwindet aus dem Kalender.")) return;
+          try { await api("/api/cats/" + c.id, { method: "DELETE" }); closeSheet(); toast("Entfernt"); S.cats.sel = null; S.cats.resetScroll = true; loadCats(); if (S.care) refreshDay(); }
+          catch (err) { toast(err.message); }
+        });
+      });
+  }
+
+  function statusOptionsForm(c) {
+    let opts = catStatusOptions(c).slice();
+    const draw = (root) => {
+      root.querySelector("#so-list").innerHTML = opts.map((s, i) => '<span class="pill">' + esc(s) + ' <button type="button" class="x-in" data-rm="' + i + '" aria-label="Entfernen">✕</button></span>').join("") || '<span class="muted">Keine Optionen</span>';
+    };
+    openSheet("<h3>Status-Optionen für " + esc(c.name) + "</h3><p class=\"muted\">Jede Katze hat ihre eigenen Optionen.</p>" +
+      '<div class="pills" id="so-list"></div><form class="wl-add" id="so-add"><input type="text" maxlength="60" placeholder="Neue Option, z. B. 🛁 beim Baden" /><button class="primary small" type="submit">＋</button></form>' +
+      '<div class="form-buttons"><button type="button" class="ghost" id="so-reset">Standard</button><button type="button" class="primary" id="so-save">Speichern</button></div>', (root) => {
+        draw(root);
+        root.querySelector("#so-list").addEventListener("click", (e) => { const b = e.target.closest("[data-rm]"); if (b) { opts.splice(Number(b.dataset.rm), 1); draw(root); } });
+        root.querySelector("#so-add").addEventListener("submit", (e) => {
+          e.preventDefault();
+          const inp = e.target.querySelector("input"), v = inp.value.trim();
+          if (v && !opts.includes(v)) opts.push(v);
+          inp.value = ""; draw(root);
+        });
+        root.querySelector("#so-reset").addEventListener("click", () => { opts = CAT_STATUS.slice(); draw(root); });
+        root.querySelector("#so-save").addEventListener("click", async () => {
+          try { await api("/api/cats/" + c.id, { method: "PATCH", body: JSON.stringify({ status_options: opts }) }); closeSheet(); toast("Gespeichert ✓"); loadCats(); if (S.care) refreshDay(); }
+          catch (err) { toast(err.message); }
+        });
+      });
+  }
+
+  function recordForm(c, r) {
+    const isNew = !r;
+    let kind = r ? r.kind : "illness";
+    openSheet("<h3>" + (isNew ? "Neuer Eintrag für " + esc(c.name) : "Eintrag bearbeiten") + "</h3>" +
+      '<form class="form" id="rf"><div class="pills" id="rf-kind">' + Object.entries(REC_KINDS).map(([k, v]) => '<button type="button" class="pill" data-k="' + k + '">' + v[0] + " " + v[1] + "</button>").join("") + "</div>" +
+      '<label class="rf-title">Was?<input type="text" name="title" maxlength="120" /></label>' +
+      '<label class="rf-val">Gewicht in kg<input type="text" name="value" inputmode="decimal" placeholder="z. B. 4,2" /></label>' +
+      '<div class="row"><label class="rf-start">Datum<input type="date" name="start" /></label><label class="rf-end">bis (leer = läuft noch)<input type="date" name="end" /></label></div>' +
+      '<label>Notiz<textarea name="notes" maxlength="2000" placeholder="Dosis, Diagnose, was der Tierarzt gesagt hat …"></textarea></label>' +
+      (isNew ? '<div class="rf-next"><label>Folgetermin im Kalender (optional)</label><div class="row"><label>Datum<input type="date" name="next_date" /></label><label>Uhrzeit (optional)<input type="time" name="next_time" /></label></div></div>' : "") +
+      '<div class="form-buttons">' + (isNew ? "" : '<button type="button" class="danger" id="rf-del">Löschen</button>') +
+      '<button type="submit" class="primary">' + (isNew ? "Speichern" : "Speichern") + "</button></div></form>",
+      (root) => {
+        const f = root.querySelector("#rf");
+        f.title.value = r ? r.title : "";
+        f.value.value = r && r.value != null ? String(r.value).replace(".", ",") : "";
+        f.start.value = r ? r.start_date || "" : todayKey();
+        f.end.value = r ? r.end_date || "" : "";
+        f.notes.value = r ? r.notes || "" : "";
+        const sync = () => {
+          root.querySelectorAll("[data-k]").forEach((b) => b.classList.toggle("sel", b.dataset.k === kind));
+          const w = kind === "weight";
+          root.querySelector(".rf-title").hidden = w;
+          root.querySelector(".rf-val").hidden = !w;
+          root.querySelector(".rf-end").style.visibility = ONGOING.includes(kind) ? "visible" : "hidden";
+          root.querySelector(".rf-start").firstChild.textContent = ONGOING.includes(kind) ? "seit" : "Datum";
+          f.title.placeholder = REC_KINDS[kind][2];
+          f.title.required = !w;
+          const nx = root.querySelector(".rf-next");
+          if (nx) nx.querySelector("label").textContent = kind === "vaccination" ? "Nächste Impfung fällig (kommt in den Kalender)" : kind === "vet" ? "Nächster Tierarzt-Termin (kommt in den Kalender)" : "Folgetermin im Kalender (optional)";
+        };
+        sync();
+        root.querySelector("#rf-kind").addEventListener("click", (e) => { const b = e.target.closest("[data-k]"); if (b) { kind = b.dataset.k; sync(); } });
+        f.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const body = { kind, title: kind === "weight" ? "Gewicht" : f.title.value.trim(), value: kind === "weight" ? f.value.value : null, start_date: f.start.value || todayKey(), end_date: ONGOING.includes(kind) ? f.end.value || null : null, notes: f.notes.value };
+          try {
+            await api(isNew ? "/api/cats/" + c.id + "/records" : "/api/cats/records/" + r.id, { method: isNew ? "POST" : "PATCH", body: JSON.stringify(body) });
+            if (isNew && f.next_date && f.next_date.value) {
+              const icon = REC_KINDS[kind][0];
+              const what = kind === "vaccination" ? "Impfung" : kind === "vet" ? "Tierarzt" : body.title;
+              const title = icon + " " + what + " " + c.name + (kind === "vaccination" || kind === "vet" ? (body.title ? ": " + body.title : "") : "");
+              const t = f.next_time.value;
+              await api("/api/events", { method: "POST", body: JSON.stringify({ title: title.slice(0, 200), all_day: !t, start: t ? f.next_date.value + "T" + t : f.next_date.value, cat_id: c.id, remind_minutes: 1440, notes: body.notes || null }) });
+              toast("Gespeichert ✓ – Termin steht im Kalender 📅");
+            } else toast("Gespeichert ✓");
+            closeSheet(); loadCats();
+          } catch (err) { toast(err.message); }
+        });
+        const del = root.querySelector("#rf-del");
+        if (del) del.addEventListener("click", async () => {
+          if (!confirm("Eintrag löschen?")) return;
+          try { await api("/api/cats/records/" + r.id, { method: "DELETE" }); closeSheet(); toast("Gelöscht"); loadCats(); }
+          catch (err) { toast(err.message); }
+        });
+      });
+  }
+
   // ---------- Wochenplaner ----------
   const WD_NAMES = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
   const WL_KINDS = [["goal", "Wochenziele"], ["task", "Wichtige Aufgaben diese Woche"], ["call", "Anrufe & Mails"]];
@@ -1179,7 +1528,8 @@
       if (evs.length) {
         html += '<div class="wd-events">' + evs.map((e) => '<button class="wd-ev" data-ev="' + esc(e.event_id) + '"><span class="dot" style="background:' +
           esc(e.for_user ? colorOf(e.for_user) : colorOf(e.created_by)) + '"></span><span class="tm">' + (e.all_day ? "" : esc(e.start_local.slice(11))) +
-          "</span><span>" + esc(e.title) + "</span></button>").join("") + "</div>";
+          "</span><span>" + esc(e.title) + (e.cat_id && catById(e.cat_id) && !e.title.includes(catById(e.cat_id).name) ? ' <small class="wd-cat">· ' + esc(catById(e.cat_id).name) + "</small>" : "") +
+          "</span></button>").join("") + "</div>";
       }
       html += '<div class="wd-rows">';
       for (const it of wk.items) {
