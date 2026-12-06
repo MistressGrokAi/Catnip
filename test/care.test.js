@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isDue, level, inQuiet, freshness, statusPayload, clock } from "../public/care.js";
+import { isDue, onOffPhase, timed, level, inQuiet, freshness, statusPayload, clock } from "../public/care.js";
 
 const H = 3.6e6;
 const at = (s) => Date.parse(s); // UTC
@@ -73,4 +73,17 @@ test("Statusleiste ändert sich nicht jede Minute", () => {
   assert.match(a.text, /Augen 1\/2/);
   assert.match(a.text, /Feline: im Zimmer/);
   assert.equal(clock(at("2026-12-05T20:40:00Z"), at("2026-12-06T09:00:00Z")), "gestern 21:40");
+});
+
+test("Wechsel-Regel: 7 Tage an, 7 Tage aus (Pilz) und Pause", () => {
+  const pilz = { recurrence: "on_off", interval_n: 7, off_n: 7, start_date: "2026-11-19" };
+  assert.equal(isDue(pilz, "2026-11-25"), true);
+  assert.equal(isDue(pilz, "2026-11-26"), false);
+  assert.equal(isDue(pilz, "2026-12-02"), false);
+  assert.equal(isDue(pilz, "2026-12-03"), true);
+  assert.deepEqual(onOffPhase(pilz, "2026-12-06"), { on: true, until: "2026-12-09", next: "2026-12-17" });
+  assert.deepEqual(onOffPhase(pilz, "2026-12-12"), { on: false, until: null, next: "2026-12-17" });
+  const augen = { recurrence: "daily", start_date: "2026-12-01", paused: 1, warn_h: 6 };
+  assert.equal(isDue(augen, "2026-12-06"), false);
+  assert.equal(timed(augen), false);
 });

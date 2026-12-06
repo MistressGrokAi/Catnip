@@ -35,6 +35,16 @@ if (!xml.includes("default_notification_icon")) {
   log("FCM-Standardwerte im Manifest");
 }
 // Eingaben beim Drehen nicht verlieren (Capacitor setzt das meist schon – sicherheitshalber)
+// Kamera direkt aus der App (Foto/Video für die Katzen-Galerie): Android 11+ braucht diese Sichtbarkeit
+if (!xml.includes("android.media.action.IMAGE_CAPTURE")) {
+  xml = xml.replace(/(<application[\s>])/, `<queries>
+        <intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent>
+        <intent><action android:name="android.media.action.VIDEO_CAPTURE" /></intent>
+    </queries>
+
+    $1`);
+  log("Kamera-Sichtbarkeit (queries)");
+}
 xml = xml.replace(/android:configChanges="[^"]*"/, 'android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"');
 if (!xml.includes("windowSoftInputMode")) xml = xml.replace(/(<activity[^>]*?android:name="\.MainActivity")/, '$1\n            android:windowSoftInputMode="adjustResize"');
 write(MANIFEST, xml);
@@ -107,7 +117,7 @@ fs.copyFileSync("scripts/native/raw/miau.ogg", RES + "/raw/miau.ogg");
 log("res/raw/miau.ogg");
 
 // 5) Icons (adaptiv, Vektor) + Benachrichtigungs-Icon + Farbe
-for (const f of ["ic_launcher_foreground", "ic_launcher_background", "ic_stat_icon"]) {
+for (const f of ["ic_launcher_foreground", "ic_launcher_background", "ic_launcher_monochrome", "ic_stat_icon"]) {
   write(RES + "/drawable/" + f + ".xml", read("scripts/native/" + f + ".xml"));
 }
 for (const f of ["ic_launcher", "ic_launcher_round"]) write(RES + "/mipmap-anydpi-v26/" + f + ".xml", read("scripts/native/ic_launcher.xml"));

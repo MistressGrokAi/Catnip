@@ -5,6 +5,7 @@ import { berlin, isDue, timed, level, inQuiet, since, statusPayload, RULES } fro
 import { notifyUsers } from "./push.js";
 import { sendFcm, fcmConfigured } from "./fcm.js";
 import { parseLocal, localDay, localDateTime, nextReminder } from "./time.js";
+import { listStock, useStock, runStock } from "./stock.js";
 
 const ID_RE = /^[a-z0-9]{8,40}$/;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -133,6 +134,7 @@ function shapeTask(t, day) {
     recurrence: t.recurrence || "daily", interval_n: Number(t.interval_n) || 1, weekdays: t.weekdays || "", start_date: t.start_date,
     warn_h: t.warn_h, alarm_h: t.alarm_h, critical_h: t.critical_h, quiet_start: t.quiet_start, quiet_end: t.quiet_end,
     last_at: t.last_at, sort: t.sort, active: !!t.active, cat_id: t.cat_id || null, due: day ? isDue(t, day) : undefined,
+    off_n: t.off_n == null ? null : Number(t.off_n), paused: !!Number(t.paused),
   };
 }
 
@@ -156,10 +158,11 @@ export async function getCare(env, url) {
   const day = url.searchParams.get("day") || localDay(Date.now());
   if (!DAY_RE.test(day)) throw bad("Tag ungültig");
   await ensureCare(env);
-  const [tasks, cats, logs] = await Promise.all([
+  const [tasks, cats, logs, stock] = await Promise.all([
     careTasks(env),
     catsList(env),
     env.DB.prepare("SELECT * FROM care_logs WHERE day=? ORDER BY at").bind(day).all(),
+    listStock(env).catch(() => []),
   ]);
   const now = Date.now();
   const counts = await todayCounts(env, berlin(now).day);
@@ -170,6 +173,7 @@ export async function getCare(env, url) {
     tasks: tasks.map((t) => shapeTask(t, day)),
     logs: (logs.results || []).map(shapeLog),
     cats,
+    stock,
     status: statusPayload(tasks, last, counts, cats, now),
   };
 }
@@ -222,6 +226,7 @@ export async function addLog(request, env, me, after) {
   await env.DB.prepare("INSERT INTO care_logs (id,task_id,at,day,note,cats,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)")
     .bind(id, task.id, new Date(ms).toISOString(), day, clip(b.note, 500), cats, t, t).run();
   await countUp(env, me, task.id);
+  await useStock(env, task.id, 1);
   await refreshTask(env, task.id);
   await bumpRev(env);
   after();
@@ -248,6 +253,7 @@ export async function deleteLog(env, id, after) {
   const l = await env.DB.prepare("SELECT task_id FROM care_logs WHERE id=?").bind(id).first();
   if (!l) return { ok: true };
   await env.DB.prepare("DELETE FROM care_logs WHERE id=?").bind(id).run();
+  await useStock(env, l.task_id, -1);
   await refreshTask(env, l.task_id);
   await bumpRev(env);
   after();
@@ -270,7 +276,7 @@ export async function weekCare(env, start, end) {
     env.DB.prepare("SELECT id, task_id, day, at FROM care_logs WHERE day BETWEEN ? AND ? ORDER BY at").bind(start, end).all(),
   ]);
   return {
-    items: tasks.map((t) => ({ id: t.id, name: t.name, icon: t.icon, sort: t.sort })),
+    items: tasks.filter((t) => !Number(t.paused)).map((t) => ({ id: t.id, name: t.name, icon: t.icon, sort: t.sort })),
     marks: (logs.results || []).map((l) => ({ id: l.id, item_id: l.task_id, day: l.day, created_at: l.at })),
   };
 }
@@ -301,7 +307,11 @@ function taskInput(b, ex) {
     warn_h: num(pick("warn_h"), 0.25, 2000), alarm_h: num(pick("alarm_h"), 0.25, 2000), critical_h: num(pick("critical_h"), 0.25, 2000),
     quiet_start: hm("quiet_start"), quiet_end: hm("quiet_end"),
     cat_id: ID_RE.test(String(pick("cat_id") || "")) ? String(pick("cat_id")) : null,
+    off_n: num(pick("off_n"), 0, 365),
+    paused: (b.paused !== undefined ? !!b.paused : !!(ex && Number(ex.paused))) ? 1 : 0,
   };
+  if (recurrence === "on_off" && o.off_n == null) o.off_n = o.interval_n;
+  if (recurrence !== "on_off") o.off_n = null;
   const th = [o.warn_h, o.alarm_h, o.critical_h].filter((x) => x != null);
   for (let i = 1; i < th.length; i++) if (th[i] <= th[i - 1]) throw bad("Gelb < Rot < Schwarz bitte aufsteigend");
   if (!!o.quiet_start !== !!o.quiet_end) throw bad("Ruhezeit: Beginn und Ende angeben");
@@ -320,12 +330,12 @@ export async function saveTask(request, env, id) {
   if (!id) {
     const max = await env.DB.prepare("SELECT COALESCE(MAX(sort),0) AS s FROM care_tasks").first();
     id = newId();
-    await env.DB.prepare(`INSERT INTO care_tasks (id,name,icon,kind,times_per_day,recurrence,interval_n,weekdays,start_date,warn_h,alarm_h,critical_h,quiet_start,quiet_end,cat_id,sort,active,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)`)
-      .bind(id, v.name, v.icon, v.kind, v.times_per_day, v.recurrence, v.interval_n, v.weekdays, v.start_date, v.warn_h, v.alarm_h, v.critical_h, v.quiet_start, v.quiet_end, v.cat_id, (max.s || 0) + 1, t, t).run();
+    await env.DB.prepare(`INSERT INTO care_tasks (id,name,icon,kind,times_per_day,recurrence,interval_n,off_n,paused,weekdays,start_date,warn_h,alarm_h,critical_h,quiet_start,quiet_end,cat_id,sort,active,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)`)
+      .bind(id, v.name, v.icon, v.kind, v.times_per_day, v.recurrence, v.interval_n, v.off_n, v.paused, v.weekdays, v.start_date, v.warn_h, v.alarm_h, v.critical_h, v.quiet_start, v.quiet_end, v.cat_id, (max.s || 0) + 1, t, t).run();
   } else {
-    await env.DB.prepare(`UPDATE care_tasks SET name=?,icon=?,kind=?,times_per_day=?,recurrence=?,interval_n=?,weekdays=?,start_date=?,warn_h=?,alarm_h=?,critical_h=?,quiet_start=?,quiet_end=?,cat_id=?,updated_at=? WHERE id=?`)
-      .bind(v.name, v.icon, v.kind, v.times_per_day, v.recurrence, v.interval_n, v.weekdays, v.start_date, v.warn_h, v.alarm_h, v.critical_h, v.quiet_start, v.quiet_end, v.cat_id, t, id).run();
+    await env.DB.prepare(`UPDATE care_tasks SET name=?,icon=?,kind=?,times_per_day=?,recurrence=?,interval_n=?,off_n=?,paused=?,weekdays=?,start_date=?,warn_h=?,alarm_h=?,critical_h=?,quiet_start=?,quiet_end=?,cat_id=?,updated_at=? WHERE id=?`)
+      .bind(v.name, v.icon, v.kind, v.times_per_day, v.recurrence, v.interval_n, v.off_n, v.paused, v.weekdays, v.start_date, v.warn_h, v.alarm_h, v.critical_h, v.quiet_start, v.quiet_end, v.cat_id, t, id).run();
     if (b.sort !== undefined) await env.DB.prepare("UPDATE care_tasks SET sort=? WHERE id=?").bind(Number(b.sort) || 0, id).run();
     await refreshTask(env, id);
     // Neue Schwellen: aktuelle Stufe still übernehmen, damit keine Meldung "nachgeholt" wird
@@ -562,6 +572,7 @@ export async function runCare(env, nowMs = Date.now()) {
       alerts++;
     }
   }
+  const stock = await runStock(env, nowMs).catch((e) => { console.log("Vorrat fehlgeschlagen:", e && e.message); return 0; });
   const st = await pushStatus(env, false, nowMs);
-  return { alerts, status: st.sent || 0 };
+  return { alerts, stock, status: st.sent || 0 };
 }

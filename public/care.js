@@ -22,12 +22,14 @@ export const RULES = {
   biweekly: "Alle 2 Wochen",
   monthly: "Monatlich",
   every_n_days: "Alle n Tage",
+  on_off: "Im Wechsel an/aus",
 };
 export const LEVEL_EMOJI = ["🟢", "🟡", "🔴", "⚫"];
 export const LEVEL_NAME = ["gut", "gelb", "rot", "schwarz"];
 
 /** Ist die Aufgabe an diesem Tag fällig? */
 export function isDue(t, k) {
+  if (Number(t.paused)) return false;
   const start = t.start_date || k;
   if (k < start) return false;
   const days = String(t.weekdays || "").split(",").map(Number).filter(Boolean);
@@ -35,6 +37,7 @@ export function isDue(t, k) {
   switch (t.recurrence || "daily") {
     case "daily": return true;
     case "every_n_days": return (dayNum(k) - dayNum(start)) % Math.max(1, Number(t.interval_n) || 1) === 0;
+    case "on_off": return onOffPhase(t, k).on;
     case "weekly": return wds.includes(weekday(k));
     case "biweekly": {
       const mon = (x) => dayNum(x) - (weekday(x) - 1);
@@ -50,8 +53,23 @@ export function isDue(t, k) {
   }
 }
 
-/** Hat die Aufgabe eine Ampel (Stunden seit dem letzten Erledigen)? */
-export const timed = (t) => !!(Number(t.warn_h) || Number(t.alarm_h) || Number(t.critical_h));
+/**
+ * Wechsel-Regel ("7 Tage an, 7 Tage aus" ab start_date): Phase an Tag k.
+ * { on: läuft gerade?, until: letzter Tag der laufenden Phase, next: erster Tag der nächsten "an"-Phase }
+ */
+export function onOffPhase(t, k) {
+  const start = t.start_date || k;
+  const on = Math.max(1, Number(t.interval_n) || 1);
+  const off = Math.max(0, t.off_n == null || t.off_n === "" ? on : Number(t.off_n) || 0);
+  const d = dayNum(k) - dayNum(start);
+  if (d < 0) return { on: false, until: null, next: start };
+  const pos = d % (on + off);
+  const key = (n) => new Date((dayNum(k) + n) * 864e5).toISOString().slice(0, 10);
+  return pos < on ? { on: true, until: key(on - 1 - pos), next: key(on + off - pos) } : { on: false, until: null, next: key(on + off - pos) };
+}
+
+/** Hat die Aufgabe eine Ampel (Stunden seit dem letzten Erledigen)? Pausierte Aufgaben nie. */
+export const timed = (t) => !Number(t.paused) && !!(Number(t.warn_h) || Number(t.alarm_h) || Number(t.critical_h));
 
 /** Ampelstufe 0–3 nach Stunden seit lastAt (null = noch nie erledigt -> schwarz). */
 export function level(t, lastAtMs, nowMs) {
@@ -146,5 +164,5 @@ export function statusPayload(tasks, last, counts, cats, nowMs) {
 }
 
 if (typeof window !== "undefined") {
-  window.CatnipCare = { berlin, isDue, timed, level, inQuiet, freshness, since, clock, statusPayload, RULES, LEVEL_EMOJI, LEVEL_NAME };
+  window.CatnipCare = { berlin, isDue, onOffPhase, timed, level, inQuiet, freshness, since, clock, statusPayload, RULES, LEVEL_EMOJI, LEVEL_NAME };
 }

@@ -22,7 +22,7 @@
     cal: { y: 0, m: 0, sel: null, day: null, mode: "day", events: [], list: [], week: null, wk: null, wkEvents: [], dayEvents: [], upcoming: [] },
     care: null,
     careWorst: 0,
-    cats: { list: [], records: [], events: [], sel: null, loaded: false, resetScroll: false },
+    cats: { list: [], records: [], events: [], sel: null, loaded: false, resetScroll: false, media: [], mediaUsed: 0, mediaCap: 0, allMedia: false, uploading: null },
     statusOn: localStorage.getItem("catnip_status") !== "0",
     push: { fcm: false, webpush: false, vapid: null },
     syncing: false,
@@ -510,15 +510,19 @@
       const k = addDays(r.start, i);
       const evs = eventsOnDay(S.cal.events, k);
       const out = Number(k.slice(5, 7)) !== S.cal.m;
-      const dots = evs.slice(0, 4).map((e) => '<span class="dot" style="background:' + esc(e.for_user ? colorOf(e.for_user) : colorOf(e.created_by)) + '"></span>').join("");
-      html += '<button class="cal-day' + (out ? " out" : "") + (k === t ? " today" : "") + (k === S.cal.sel ? " sel" : "") + '" data-day="' + k + '">' +
-        '<span class="num">' + Number(k.slice(8)) + '</span><span class="dots">' + dots + "</span></button>";
+      const bday = evs.some((e) => e.kind === "birthday");
+      const dots = evs.filter((e) => e.kind !== "birthday").slice(0, 4).map((e) => '<span class="dot" style="background:' + esc(e.for_user ? colorOf(e.for_user) : colorOf(e.created_by)) + '"></span>').join("");
+      html += '<button class="cal-day' + (out ? " out" : "") + (k === t ? " today" : "") + (k === S.cal.sel ? " sel" : "") + '" style="--c:var(--d' + (i % 7) + ");--h:var(--d" + (i % 7) + 'h)" data-day="' + k + '">' +
+        '<span class="num">' + Number(k.slice(8)) + "</span>" + (bday ? '<span class="bd">🎂</span>' : "") + '<span class="dots">' + dots + "</span></button>";
     }
     $("cal-grid").innerHTML = html;
     const sel = S.cal.sel;
-    $("day-title").textContent = dayLabel(sel);
+    $("day-title").hidden = true;
     const evs = eventsOnDay(S.cal.events, sel);
-    $("day-list").innerHTML = evs.length ? evs.map(evHtml).join("") : '<div class="ev-empty">Keine Termine. Tippe auf ＋, um einen anzulegen.</div>';
+    const wi = (keyToUtcDate(sel).getUTCDay() + 6) % 7;
+    $("day-list").innerHTML = '<div class="week-day' + (sel === t ? " today" : "") + '" style="--c:var(--d' + wi + ");--h:var(--d" + wi + 'h)"><div class="wd-head"><span class="wd-name">' + WD_NAMES[wi] +
+      '</span><span class="wd-date">' + fmtDM(sel) + '</span><button class="wd-open" data-openday="' + sel + '">Tag öffnen ›</button><button class="wd-add" data-addev="' + sel + '" aria-label="Termin hinzufügen">＋</button></div>' +
+      '<div class="wd-events">' + (evs.length ? evs.map(wdEv).join("") : '<div class="wd-empty">Keine Termine.</div>') + "</div></div>";
   }
 
   function renderList() {
@@ -559,6 +563,12 @@
       '<div class="who">' + esc(extras.join(" · ")) + "</div></span></button>";
   }
 
+  $("day-list").addEventListener("click", (e) => {
+    const a = e.target.closest("[data-addev]");
+    if (a) { S.cal.formDay = a.dataset.addev; eventForm(null); return; }
+    const o = e.target.closest("[data-openday]");
+    if (o) openDay(o.dataset.openday);
+  });
   $("cal-grid").addEventListener("click", (e) => {
     const b = e.target.closest("[data-day]");
     if (!b) return;
@@ -786,11 +796,19 @@
     const rest = d.tasks.filter((x) => !shown.includes(x));
     if (rest.length) {
       html += '<div class="notdue">' + (k === t ? "Heute" : "An diesem Tag") + " nicht dran: " +
-        rest.map((x) => '<button class="linkish" data-manual="' + esc(x.id) + '">' + esc((x.icon ? x.icon + " " : "") + x.name) + "</button>").join(" · ") + "</div>";
+        rest.map((x) => '<button class="linkish" data-manual="' + esc(x.id) + '">' + esc((x.icon ? x.icon + " " : "") + x.name) +
+          (x.paused ? " ⏸️" : x.recurrence === "on_off" ? " <small>(ab " + esc(shortDay(CC().onOffPhase(x, k).next)) + ")</small>" : "") + "</button>").join(" · ") + "</div>";
     }
+    if (k === t) html += stockHtml(d.stock || []);
     html += '<h3 class="sec">Termine</h3>' + (S.cal.dayEvents.length ? S.cal.dayEvents.map((e) => evHtml(e)).join("") : '<div class="ev-empty">Keine Termine.</div>');
     html += '<h3 class="sec">Demnächst</h3>' + (S.cal.upcoming.length ? S.cal.upcoming.map((e) => evHtml(e, true)).join("") : '<div class="ev-empty">Nichts geplant.</div>');
     html += '<div class="btn-row center-row"><button class="ghost small" data-newev>💉 Termin eintragen</button><button class="ghost small" data-managetasks>⚙️ Aufgaben</button></div>';
+    // Buntes Kalenderblatt in der Farbe des Wochentags (wie im Papier-Planer)
+    const wi = (keyToUtcDate(k).getUTCDay() + 6) % 7;
+    html = '<div class="leaf" style="--c:var(--d' + wi + ");--h:var(--d" + wi + 'h)"><div class="leaf-head"><span class="leaf-rings"><i></i><i></i><i></i></span>' +
+      '<span class="leaf-num">' + Number(k.slice(8)) + '</span><span class="leaf-side"><span class="leaf-wd">' + WD_NAMES[wi] + "</span>" +
+      '<span class="leaf-mon">' + esc(fmtMonth.format(keyToUtcDate(k))) + "</span></span>" + (k === t ? '<span class="leaf-today">Heute</span>' : "") +
+      '</div><div class="leaf-body">' + html + "</div></div>";
     const scroll = box.scrollTop;
     box.innerHTML = html;
     box.scrollTop = scroll;
@@ -810,6 +828,7 @@
     const ago = !la ? "noch nie" : C.since(la, now) === "gerade eben" ? "gerade eben" : "vor " + C.since(la, now);
     if (lv != null) sub = '<span class="lv-dot"></span>' + ago + " · " + (litter ? C.freshness(x, la, now) + " % frisch" : LV_WORD[lv]);
     else sub = la ? "zuletzt " + C.clock(la, now) : "noch nie";
+    if (x.recurrence === "on_off" && x.due) { const ph = C.onOffPhase(x, S.cal.day); if (ph.until) sub += " · bis " + esc(shortDay(ph.until)); }
     const label = litter ? "Gereinigt" : "Erledigt";
     let h = '<div class="care-card' + (lv != null ? " " + LV_CLASS[lv] : "") + (litter ? " litter" : "") + '" data-task="' + esc(x.id) + '">' +
       '<div class="cc-head"><button class="cc-name" data-manual="' + esc(x.id) + '" aria-label="' + esc(x.name) + ': Eintrag mit Uhrzeit/Notiz"><span class="cc-ico">' + esc(x.icon || "✅") +
@@ -950,14 +969,19 @@
 
   function manageCats() { S.cats.sel = null; S.cats.resetScroll = true; showTab("cats"); }
 
+  const shortDay = (k) => WD_SHORT[(keyToUtcDate(k).getUTCDay() + 6) % 7] + " " + fmtDM(k);
   function ruleText(x) {
     const C = CC();
     let r = x.recurrence === "every_n_days" ? "Alle " + (x.interval_n || 1) + " Tage" : C.RULES[x.recurrence] || "Täglich";
+    if (x.recurrence === "on_off") {
+      const ph = C.onOffPhase(x, todayKey());
+      r = (x.interval_n || 1) + " Tage an, " + (x.off_n == null ? x.interval_n || 1 : x.off_n) + " Tage aus · " + (ph.on ? "läuft bis " + shortDay(ph.until) : "wieder ab " + shortDay(ph.next));
+    }
     if ((x.recurrence === "weekly" || x.recurrence === "biweekly") && x.weekdays) r += " (" + String(x.weekdays).split(",").map((n) => WD_SHORT[n - 1]).join(", ") + ")";
     if (Number(x.times_per_day)) r += " · " + x.times_per_day + "× am Tag";
     if (C.timed(x)) r += " · Ampel " + [x.warn_h, x.alarm_h, x.critical_h].map((v) => (v == null ? "–" : v)).join(" / ") + " Std.";
     if (x.quiet_start) r += " · Ruhe " + x.quiet_start + "–" + x.quiet_end;
-    return r;
+    return (x.paused ? "⏸️ Pausiert · " : "") + r;
   }
 
   async function manageTasks() {
@@ -981,11 +1005,14 @@
     openSheet("<h3>" + (isNew ? "Neue Aufgabe" : "Aufgabe bearbeiten") + "</h3>" +
       '<form class="form" id="tf">' +
       '<label>Name<input type="text" name="name" maxlength="40" required placeholder="z. B. Wasser wechseln" /></label>' +
+      '<label class="switch">⏸️ Pausiert – zurzeit nicht nötig <input type="checkbox" name="paused" /></label>' +
       '<label>Symbol</label><div class="chips" id="tf-ico">' + TASK_ICONS.map((a) => '<button type="button" class="chip" data-a="' + a + '">' + a + "</button>").join("") + "</div>" +
       '<div class="row"><label>Art<select name="kind"><option value="task">Aufgabe</option><option value="litter">Katzenklo (Zustand)</option></select></label>' +
       '<label>Wie oft am Tag<input type="number" name="times" min="0" max="24" inputmode="numeric" /></label></div>' +
       '<div class="row"><label>Regel<select name="rec">' + recOpts + "</select></label>" +
       '<label class="n-only">Alle … Tage<input type="number" name="n" min="1" max="365" inputmode="numeric" /></label></div>' +
+      '<div class="row onoff-only"><label>Tage an<input type="number" name="on" min="1" max="365" inputmode="numeric" /></label><label>Tage aus<input type="number" name="off" min="0" max="365" inputmode="numeric" /></label></div>' +
+      '<p class="hint onoff-only">7 Tage an, 7 Tage aus = jede zweite Woche eine Woche lang. „Ab“ ist der erste Tag einer An-Phase.</p>' +
       '<div class="wd-only"><label>Wochentage</label><div class="chips" id="tf-wd">' + WD_SHORT.map((w, i) => '<button type="button" class="chip wd" data-wd="' + (i + 1) + '">' + w + "</button>").join("") + "</div></div>" +
       (cats.length || taskCat ? '<div class="row"><label>Für Katze<select name="cat"><option value="">Alle / allgemein</option>' +
         cats.map((c) => '<option value="' + esc(c.id) + '">' + esc((c.emoji || "🐈") + " " + c.name) + "</option>").join("") +
@@ -1006,6 +1033,9 @@
         f.times.value = x ? v(x.times_per_day) : "1";
         f.rec.value = x ? x.recurrence || "daily" : "daily";
         f.n.value = x ? v(x.interval_n || 1) : "2";
+        f.on.value = x && x.recurrence === "on_off" ? v(x.interval_n || 7) : "7";
+        f.off.value = x && x.off_n != null ? v(x.off_n) : "7";
+        f.paused.checked = !!(x && x.paused);
         f.start.value = x ? x.start_date || todayKey() : todayKey();
         f.warn.value = x ? v(x.warn_h) : "";
         f.alarm.value = x ? v(x.alarm_h) : "";
@@ -1016,6 +1046,7 @@
         const sync = () => {
           root.querySelector(".n-only").style.visibility = f.rec.value === "every_n_days" ? "visible" : "hidden";
           root.querySelector(".wd-only").hidden = !(f.rec.value === "weekly" || f.rec.value === "biweekly");
+          root.querySelectorAll(".onoff-only").forEach((el) => { el.hidden = f.rec.value !== "on_off"; });
           root.querySelectorAll("[data-a]").forEach((b) => b.classList.toggle("sel", b.dataset.a === icon));
           root.querySelectorAll("[data-wd]").forEach((b) => b.classList.toggle("sel", wds.includes(Number(b.dataset.wd))));
         };
@@ -1036,7 +1067,8 @@
           e.preventDefault();
           const body = {
             name: f.name.value.trim(), icon, kind: f.kind.value, times_per_day: f.times.value === "" ? 0 : Number(f.times.value),
-            recurrence: f.rec.value, interval_n: Number(f.n.value) || 1, weekdays: wds.sort().join(","), start_date: f.start.value || todayKey(),
+            recurrence: f.rec.value, interval_n: f.rec.value === "on_off" ? Number(f.on.value) || 1 : Number(f.n.value) || 1,
+            off_n: f.rec.value === "on_off" ? Number(f.off.value) || 0 : null, paused: f.paused.checked, weekdays: wds.sort().join(","), start_date: f.start.value || todayKey(),
             warn_h: f.warn.value, alarm_h: f.alarm.value, critical_h: f.crit.value, quiet_start: f.qs.value, quiet_end: f.qe.value,
             cat_id: f.cat ? f.cat.value || null : null,
           };
@@ -1075,6 +1107,9 @@
     if (g("[data-catadd]")) return catProfileForm(null);
     if (g("[data-newev]")) { S.cal.formDay = S.cal.day; return eventForm(null); }
     if (g("[data-managetasks]")) return manageTasks();
+    if ((b = g("[data-stock]"))) { const it = ((S.care && S.care.stock) || []).find((x) => x.id === b.dataset.stock); if (it) stockSheet(it); return; }
+    if (g("[data-stocknew]")) return stockForm(null);
+    if (g("[data-stockmanage]")) return manageStock();
   });
   // Wischen: Tag vor/zurück
   (function () {
@@ -1122,6 +1157,7 @@
   });
   $("manage-tasks").addEventListener("click", () => manageTasks());
   $("manage-cats").addEventListener("click", () => manageCats());
+  $("manage-stock").addEventListener("click", () => manageStock());
 
   // ---------- Miau ----------
   let miauAudio = null;
@@ -1199,6 +1235,9 @@
       const [d, ev] = await Promise.all([api("/api/cats"), api("/api/events?from=" + t + "&to=" + addDays(t, 366))]);
       S.cats.list = d.cats;
       S.cats.records = d.records;
+      S.cats.media = d.media || [];
+      S.cats.mediaUsed = d.media_used || 0;
+      S.cats.mediaCap = d.media_cap || 0;
       S.cats.events = ev.events;
       S.cats.loaded = true;
       if (S.cats.sel && !catById(S.cats.sel)) S.cats.sel = null;
@@ -1265,6 +1304,7 @@
       opts.map((s) => '<button class="pill' + (c.status_text === s ? " sel" : "") + '" data-setst="' + esc(s) + '">' + esc(s) + "</button>").join("") +
       (c.status_text && !opts.includes(c.status_text) ? '<button class="pill sel" data-setst="' + esc(c.status_text) + '">' + esc(c.status_text) + "</button>" : "") +
       '<button class="pill ghost-pill" data-stcustom>＋ Eigener</button>' + (c.status_text ? '<button class="pill ghost-pill" data-setst="">✕ Kein Status</button>' : "") + "</div>";
+    h += mediaSectionHtml(c);
     // Gesundheit
     h += '<h3 class="sec">Gesundheit<button class="sec-btn" data-recnew>＋ Eintrag</button></h3>';
     h += active.length ? '<div class="recs">' + active.map(recRow).join("") + "</div>" : '<div class="ev-empty">Nichts Aktuelles – keine Krankheit, kein Medikament. 💚</div>';
@@ -1305,7 +1345,7 @@
   $("cats-view").addEventListener("click", async (e) => {
     const g = (sel) => e.target.closest(sel);
     let b;
-    if ((b = g("[data-open]"))) { S.cats.sel = b.dataset.open; S.cats.resetScroll = true; renderCats(); return; }
+    if ((b = g("[data-open]"))) { S.cats.sel = b.dataset.open; S.cats.resetScroll = true; S.cats.allMedia = false; renderCats(); return; }
     const c = S.cats.sel && catById(S.cats.sel);
     if (!c) return;
     if ((b = g("[data-setst]"))) return setCatStatus(c, b.dataset.setst);
@@ -1315,6 +1355,9 @@
       return;
     }
     if (g("[data-stopts]")) return statusOptionsForm(c);
+    if (g("[data-medianew]")) return mediaAddSheet(c);
+    if ((b = g("[data-media]"))) return openMedia(c, b.dataset.media);
+    if (g("[data-mediaall]")) { S.cats.allMedia = true; renderCats(); return; }
     if (g("[data-recnew]")) return recordForm(c, null);
     if ((b = g("[data-rec]"))) return recordForm(c, S.cats.records.find((r) => r.id === b.dataset.rec));
     if (g("[data-catev]")) { S.cal.formCat = c.id; S.cal.formDay = todayKey(); return eventForm(null); }
@@ -1495,6 +1538,379 @@
       });
   }
 
+  // ---------- Vorrat (Futter, Streu …) ----------
+  const STOCK_ICONS = ["🥫", "🍖", "🐟", "🥣", "🦴", "🪣", "🧻", "🛍️", "💊", "📦"];
+  const nf = (n) => String(Math.round(Number(n) * 10) / 10).replace(".", ",");
+  function stockLeft(s) {
+    if (s.empty) return "alle!";
+    if (s.days_left == null) return "";
+    if (s.days_left < 1) return "reicht nur noch heute";
+    const d = s.days_left >= 3 ? Math.round(s.days_left) : s.days_left;
+    return "reicht ~" + nf(d) + (d < 1.5 ? " Tag" : " Tage");
+  }
+  function stockHtml(items) {
+    if (!items.length) return '<button class="stock-empty" data-stocknew>🛒 Vorrat eintragen (Futter, Streu …) – dann siehst du, wie lange er noch reicht</button>';
+    return '<h3 class="sec">Vorrat<button class="sec-btn" data-stockmanage>⚙️ Verwalten</button></h3><div class="stock">' + items.map(stockRow).join("") + "</div>";
+  }
+  function stockRow(s) {
+    const lv = s.empty ? 3 : s.low ? 2 : s.days_left != null && s.days_left < 3 ? 1 : 0;
+    const pct = s.days_left != null ? (s.days_left / 14) * 100 : s.low_at ? (s.amount / (s.low_at * 4)) * 100 : 100;
+    const left = stockLeft(s);
+    return '<button class="stock-row st' + lv + '" data-stock="' + esc(s.id) + '"><span class="st-ico">' + esc(s.icon || "📦") + '</span><span class="st-txt"><b>' + esc(s.name) +
+      "</b><small>" + esc(nf(Math.max(0, s.amount)) + (s.unit ? " " + s.unit : "") + (left ? " · " + left : "")) + '</small><span class="st-bar"><i style="width:' +
+      Math.max(3, Math.min(100, pct)).toFixed(0) + '%"></i></span></span><span class="st-plus" aria-hidden="true">＋</span></button>';
+  }
+  function stockSheet(s) {
+    const u = s.unit ? " " + s.unit : "";
+    const quick = /^(kg|g|l|liter)$/i.test(s.unit || "") ? [1, 2, 5, 10] : [1, 6, 12, 24];
+    const how = s.task_name ? "Jeder Eintrag „" + s.task_name + "“ verbraucht " + nf(s.per_use) + u + "." : s.per_day ? "Verbrauch ca. " + nf(s.per_day) + u + " pro Tag." : "";
+    const left = stockLeft(s);
+    openSheet("<h3>" + esc((s.icon || "📦") + " " + s.name) + '</h3><p class="muted">Stand: <b>' + esc(nf(Math.max(0, s.amount)) + u) + "</b>" + (left ? " · " + esc(left) : "") +
+      (how ? "<br />" + esc(how) : "") + '</p><p class="lbl">Nachgekauft</p><div class="pills" id="st-quick">' +
+      quick.map((q) => '<button type="button" class="pill" data-q="' + q + '">＋ ' + q + (q === 1 && /n$/.test(u) ? esc(u.replace(/n$/, "")) : esc(u)) + "</button>").join("") + "</div>" +
+      '<form class="wl-add" id="st-add"><input type="text" inputmode="decimal" placeholder="Andere Menge, z. B. 3,5" /><button class="primary small" type="submit">＋</button></form>' +
+      '<p class="lbl">Neu gezählt</p><form class="wl-add" id="st-set"><input type="text" inputmode="decimal" placeholder="Stand ist jetzt …" /><button class="ghost small" type="submit">Setzen</button></form>' +
+      '<div class="form-buttons"><button type="button" class="ghost" id="st-edit">✎ Bearbeiten</button></div>', (root) => {
+        const done = async (p, msg) => {
+          try { const r = await p; closeSheet(); toast(msg + " · jetzt " + nf(Math.max(0, r.item.amount)) + u); refreshDay(); }
+          catch (e) { toast(e.message); }
+        };
+        const add = (v) => done(api("/api/stock/" + s.id + "/add", { method: "POST", body: JSON.stringify({ delta: v }) }), "Nachgekauft ✓");
+        root.querySelector("#st-quick").addEventListener("click", (e) => { const b = e.target.closest("[data-q]"); if (b) add(Number(b.dataset.q)); });
+        root.querySelector("#st-add").addEventListener("submit", (e) => { e.preventDefault(); const v = e.target.querySelector("input").value.trim(); if (v) add(v); });
+        root.querySelector("#st-set").addEventListener("submit", (e) => {
+          e.preventDefault();
+          const v = e.target.querySelector("input").value.trim();
+          if (v) done(api("/api/stock/" + s.id, { method: "PATCH", body: JSON.stringify({ amount: v }) }), "Gespeichert ✓");
+        });
+        root.querySelector("#st-edit").addEventListener("click", () => stockForm(s));
+      });
+  }
+  function stockForm(s) {
+    const isNew = !s;
+    let icon = s ? s.icon || "📦" : "🥫";
+    const tasks = ((S.care && S.care.tasks) || []).filter((t) => t.active !== false);
+    const taskOpts = tasks.map((t) => '<option value="' + esc(t.id) + '">' + esc((t.icon ? t.icon + " " : "") + t.name) + "</option>").join("");
+    openSheet("<h3>" + (isNew ? "Neuer Vorrat" : "Vorrat bearbeiten") + "</h3>" +
+      '<form class="form" id="sf"><label>Was?<input type="text" name="name" maxlength="40" required placeholder="z. B. Nassfutter, Trockenfutter, Streu" /></label>' +
+      '<label>Symbol</label><div class="chips" id="sf-ico">' + STOCK_ICONS.map((a) => '<button type="button" class="chip" data-a="' + a + '">' + a + "</button>").join("") + "</div>" +
+      '<div class="row"><label>Stand jetzt<input type="text" name="amount" inputmode="decimal" placeholder="z. B. 12" /></label>' +
+      '<label>Einheit<input type="text" name="unit" maxlength="20" list="sf-units" placeholder="Dosen" /></label></div>' +
+      '<datalist id="sf-units"><option value="Dosen"></option><option value="Beutel"></option><option value="Schalen"></option><option value="kg"></option><option value="Säcke"></option><option value="Packungen"></option></datalist>' +
+      '<label>Verbrauch<select name="mode"><option value="task">bei jedem Eintrag einer Aufgabe</option><option value="day">geschätzt pro Tag</option></select></label>' +
+      '<div class="row m-task"><label>Aufgabe<select name="task_id">' + taskOpts + '</select></label><label>pro Eintrag<input type="text" name="per_use" inputmode="decimal" placeholder="z. B. 0,5" /></label></div>' +
+      '<label class="m-day">pro Tag<input type="text" name="per_day" inputmode="decimal" placeholder="z. B. 0,3" /></label>' +
+      '<label>Warnen ab (Push „wird knapp“)<input type="text" name="low_at" inputmode="decimal" placeholder="z. B. 4" /></label>' +
+      '<p class="hint">Beispiel: Nassfutter, 12 Dosen, pro „Futter“-Eintrag ½ Dose → die App rechnet aus, wie lange es noch reicht.</p>' +
+      '<div class="form-buttons">' + (isNew ? "" : '<button type="button" class="danger" id="sf-del">Entfernen</button>') +
+      '<button type="submit" class="primary">' + (isNew ? "Anlegen" : "Speichern") + "</button></div></form>", (root) => {
+        const f = root.querySelector("#sf");
+        const amount0 = s ? nf(Math.max(0, s.amount)) : "";
+        f.name.value = s ? s.name : "";
+        f.amount.value = amount0;
+        f.unit.value = s ? s.unit || "" : "Dosen";
+        f.mode.value = s ? (s.task_id ? "task" : "day") : "task";
+        if (s && s.task_id) f.task_id.value = s.task_id;
+        else { const feed = tasks.find((t) => /futter/i.test(t.name)); if (feed) f.task_id.value = feed.id; }
+        f.per_use.value = s && s.per_use != null ? nf(s.per_use) : "1";
+        f.per_day.value = s && s.per_day != null ? nf(s.per_day) : "";
+        f.low_at.value = s && s.low_at != null ? nf(s.low_at) : "";
+        const sync = () => {
+          root.querySelector(".m-task").hidden = f.mode.value !== "task" || !tasks.length;
+          root.querySelector(".m-day").hidden = f.mode.value !== "day";
+          root.querySelectorAll("[data-a]").forEach((b) => b.classList.toggle("sel", b.dataset.a === icon));
+        };
+        if (!tasks.length) f.mode.value = "day";
+        sync();
+        f.mode.addEventListener("change", sync);
+        f.unit.addEventListener("change", () => { if (isNew && /^(kg|g)$/i.test(f.unit.value.trim())) { f.mode.value = "day"; sync(); } });
+        root.querySelector("#sf-ico").addEventListener("click", (e) => { const b = e.target.closest("[data-a]"); if (b) { icon = b.dataset.a; sync(); } });
+        if (isNew) setTimeout(() => f.name.focus(), 150);
+        f.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const task = f.mode.value === "task" && tasks.length;
+          const body = { name: f.name.value.trim(), icon, unit: f.unit.value.trim(), task_id: task ? f.task_id.value : null,
+            per_use: task ? f.per_use.value : null, per_day: task ? null : f.per_day.value, low_at: f.low_at.value };
+          if (isNew || f.amount.value.trim() !== amount0) body.amount = f.amount.value.trim() || "0";
+          try {
+            await api(isNew ? "/api/stock" : "/api/stock/" + s.id, { method: isNew ? "POST" : "PATCH", body: JSON.stringify(body) });
+            closeSheet(); toast(isNew ? "Vorrat angelegt ✓" : "Gespeichert ✓"); refreshDay();
+          } catch (err) { toast(err.message); }
+        });
+        const del = root.querySelector("#sf-del");
+        if (del) del.addEventListener("click", async () => {
+          if (!confirm("„" + s.name + "“ entfernen?")) return;
+          try { await api("/api/stock/" + s.id, { method: "DELETE" }); closeSheet(); toast("Entfernt"); refreshDay(); } catch (err) { toast(err.message); }
+        });
+      });
+  }
+  async function manageStock() {
+    let items;
+    try { items = (await api("/api/stock")).items; } catch (e) { toast(e.message); return; }
+    if (!S.care) await loadDay().catch(() => {});
+    openSheet("<h3>Vorrat</h3>" + (items.length ? '<div class="stock">' + items.map(stockRow).join("") + "</div>" : '<p class="muted">Noch nichts eingetragen.</p>') +
+      '<div class="form-buttons"><button class="primary" id="stock-new">＋ Neuer Vorrat</button></div>', (root) => {
+        root.querySelectorAll("[data-stock]").forEach((b) => b.addEventListener("click", () => stockForm(items.find((x) => x.id === b.dataset.stock))));
+        root.querySelector("#stock-new").addEventListener("click", () => stockForm(null));
+      });
+  }
+
+  // ---------- Fotos & Videos pro Katze ----------
+  const mb = (b) => (b >= 1e9 ? nf(b / 1073741824) + " GB" : Math.max(1, Math.round(b / 1048576)) + " MB");
+  const durText = (d) => (d ? Math.floor(d / 60) + ":" + String(Math.round(d % 60)).padStart(2, "0") : "");
+  function mediaOf(id) { return S.cats.media.filter((m) => m.cat_id === id); }
+  function mThumb(m) {
+    const src = m.kind === "video" ? (m.poster_id ? photoUrl(m.poster_id) : "") : photoUrl(m.image_id);
+    return '<button class="mthumb' + (m.kind === "video" ? " vid" : "") + '" data-media="' + esc(m.id) + '">' +
+      (src ? '<img loading="lazy" alt="" src="' + esc(src) + '" />' : '<span class="noposter">🎬</span>') +
+      (m.kind === "video" ? '<span class="play">▶' + (m.duration ? " " + durText(m.duration) : "") + "</span>" : "") + "</button>";
+  }
+  function mediaSectionHtml(c) {
+    const media = mediaOf(c.id);
+    const shown = S.cats.allMedia ? media : media.slice(0, 8);
+    const up = S.cats.uploading && S.cats.uploading.cat === c.id ? '<div class="mthumb up"><span>' + esc(S.cats.uploading.short || "…") + "</span></div>" : "";
+    return '<h3 class="sec">Fotos & Videos' + (media.length ? ' <span class="sec-sub">' + media.length + "</span>" : "") + '<button class="sec-btn" data-medianew>＋ Hinzufügen</button></h3>' +
+      '<div class="mgrid">' + up + shown.map(mThumb).join("") + '<button class="mthumb add" data-medianew aria-label="Foto oder Video hinzufügen"><span>＋</span><small>Foto / Video</small></button></div>' +
+      (media.length > shown.length ? '<button class="linkish more-media" data-mediaall>Alle ' + media.length + " anzeigen</button>" : "");
+  }
+  function mediaAddSheet(c) {
+    const used = S.cats.mediaUsed || 0, cap = S.cats.mediaCap || 0;
+    openSheet("<h3>Fotos & Videos von " + esc(c.name) + '</h3><div class="actions">' +
+      '<label class="act-label">🖼️ Aus der Galerie (Fotos & Videos)<input type="file" accept="image/*,video/*" multiple hidden data-in /></label>' +
+      '<label class="act-label">📷 Foto aufnehmen<input type="file" accept="image/*" capture="environment" hidden data-in /></label>' +
+      '<label class="act-label">🎥 Video aufnehmen<input type="file" accept="video/*" capture="environment" hidden data-in /></label></div>' +
+      '<p class="hint">Videos bis 200 MB – große Videos werden vorher automatisch verkleinert (dabei die App offen lassen).' +
+      (cap ? " Speicher: " + mb(used) + " von " + mb(cap) + " belegt." : "") + "</p>", (root) => {
+        root.querySelectorAll("[data-in]").forEach((inp) => inp.addEventListener("change", () => {
+          const files = Array.from(inp.files || []);
+          closeSheet();
+          if (files.length) uploadMedia(c, files);
+        }));
+      });
+  }
+  function renderUpBar() {
+    const u = S.cats.uploading;
+    $("upbar").hidden = !u;
+    if (u) $("upbar").textContent = "⬆️ " + u.text;
+    if (S.tab === "cats" && S.cats.sel) renderCats();
+  }
+  async function uploadImageBlob(blob) {
+    const res = await fetch("/api/images", { method: "POST", headers: { authorization: "Bearer " + S.token, "content-type": blob.type || "image/jpeg" }, body: blob });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || "Upload fehlgeschlagen");
+    return d.image_id;
+  }
+  async function putChunkRetry(path, part) {
+    let last;
+    for (let i = 0; i < 4; i++) {
+      try {
+        const res = await fetch(path, { method: "PUT", headers: { authorization: "Bearer " + S.token, "content-type": "application/octet-stream" }, body: part });
+        if (res.ok) return;
+        const d = await res.json().catch(() => ({}));
+        last = new Error(d.error || "Upload fehlgeschlagen (" + res.status + ")");
+        if (res.status >= 400 && res.status < 500) throw last;
+      } catch (e) { last = e; if (e && /ungültig|unvollständig|nicht gefunden/.test(e.message)) throw e; }
+      await new Promise((r) => setTimeout(r, 1500 * (i + 1)));
+    }
+    throw last || new Error("Upload fehlgeschlagen");
+  }
+  function videoMime(f) {
+    const t = (f.type || "").toLowerCase();
+    if (/^video\/(mp4|webm|quicktime|3gpp|x-matroska|x-m4v)$/.test(t)) return t;
+    const n = (f.name || "").toLowerCase();
+    if (n.endsWith(".webm")) return "video/webm";
+    if (n.endsWith(".mov")) return "video/quicktime";
+    if (n.endsWith(".3gp")) return "video/3gpp";
+    if (n.endsWith(".mkv")) return "video/x-matroska";
+    return "video/mp4";
+  }
+  // Dauer und Vorschaubild (Bild nach ~1 Sekunde) aus der Videodatei
+  function videoMeta(file) {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(file);
+      const v = document.createElement("video");
+      v.muted = true; v.playsInline = true; v.preload = "auto";
+      let done = false;
+      const finish = (r) => { if (done) return; done = true; clearTimeout(timer); URL.revokeObjectURL(url); resolve(r); };
+      const timer = setTimeout(() => finish({ duration: Number.isFinite(v.duration) ? v.duration : null }), 10000);
+      v.onerror = () => finish({});
+      v.onloadedmetadata = () => { try { v.currentTime = Math.min(1, (Number.isFinite(v.duration) ? v.duration : 3) / 3); } catch { finish({}); } };
+      v.onseeked = () => {
+        try {
+          if (!v.videoWidth) return finish({ duration: v.duration });
+          const sc = Math.min(1, 480 / Math.max(v.videoWidth, v.videoHeight));
+          const cv = document.createElement("canvas");
+          cv.width = Math.round(v.videoWidth * sc); cv.height = Math.round(v.videoHeight * sc);
+          cv.getContext("2d").drawImage(v, 0, 0, cv.width, cv.height);
+          cv.toBlob((b) => finish({ duration: v.duration, poster: b }), "image/jpeg", 0.8);
+        } catch { finish({ duration: v.duration }); }
+      };
+      v.src = url;
+    });
+  }
+  // Großes Video verkleinern (720p, ~2,5 Mbit/s, WebM). Läuft in Echtzeit; klappt es nicht, wird das Original genommen.
+  async function shrinkVideo(file, onProgress) {
+    const type = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"].find((t) => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
+    if (!type || !HTMLCanvasElement.prototype.captureStream) return null;
+    const url = URL.createObjectURL(file);
+    const v = document.createElement("video");
+    v.playsInline = true; v.preload = "auto"; v.src = url;
+    let ac = null;
+    try {
+      await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error("Video nicht lesbar")); });
+      if (!v.videoWidth || !Number.isFinite(v.duration)) return null;
+      const sc = Math.min(1, 720 / Math.min(v.videoWidth, v.videoHeight));
+      const w = Math.round((v.videoWidth * sc) / 2) * 2, h = Math.round((v.videoHeight * sc) / 2) * 2;
+      const cv = document.createElement("canvas");
+      cv.width = w; cv.height = h;
+      const ctx = cv.getContext("2d");
+      const out = cv.captureStream(30);
+      try {
+        ac = new (window.AudioContext || window.webkitAudioContext)();
+        const dest = ac.createMediaStreamDestination();
+        ac.createMediaElementSource(v).connect(dest); // nur in die Aufnahme, nicht in die Lautsprecher
+        dest.stream.getAudioTracks().forEach((t) => out.addTrack(t));
+        ac.resume().catch(() => {});
+      } catch {}
+      const rec = new MediaRecorder(out, { mimeType: type, videoBitsPerSecond: 2500000, audioBitsPerSecond: 96000 });
+      const parts = [];
+      rec.ondataavailable = (e) => { if (e.data && e.data.size) parts.push(e.data); };
+      const stopped = new Promise((res) => { rec.onstop = res; });
+      let running = true;
+      const draw = () => {
+        if (!running) return;
+        ctx.drawImage(v, 0, 0, w, h);
+        onProgress(Math.min(1, v.currentTime / v.duration));
+        if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(draw); else requestAnimationFrame(draw);
+      };
+      const ended = new Promise((res, rej) => { v.onended = res; v.onerror = () => rej(new Error("Abspielen fehlgeschlagen")); });
+      rec.start(1000);
+      await v.play();
+      draw();
+      await ended;
+      running = false;
+      rec.stop();
+      await stopped;
+      const blob = new Blob(parts, { type: "video/webm" });
+      return blob.size ? new File([blob], "video.webm", { type: "video/webm" }) : null;
+    } finally {
+      URL.revokeObjectURL(url);
+      if (ac) ac.close().catch(() => {});
+    }
+  }
+  async function uploadPhoto(c, f, prog) {
+    prog("Foto wird vorbereitet …", "…");
+    const blob = await shrinkImage(f);
+    prog("Foto wird hochgeladen …", "⬆️");
+    const id = await uploadImageBlob(blob);
+    await api("/api/cats/" + c.id + "/media", { method: "POST", body: JSON.stringify({ kind: "image", image_id: id, size: blob.size, mime: blob.type || "image/jpeg" }) });
+  }
+  async function uploadVideo(c, f, prog) {
+    prog("Video wird geprüft …", "…");
+    const meta = await videoMeta(f);
+    let file = f;
+    if (file.size > 60 * 1024 * 1024) {
+      try {
+        const small = await shrinkVideo(f, (p) => prog("Video wird verkleinert … " + Math.round(p * 100) + " %", Math.round(p * 100) + " %"));
+        if (small && small.size < file.size) file = small;
+      } catch (e) { console.log("Verkleinern:", e); }
+    }
+    if (file.size > 200 * 1024 * 1024) throw new Error("Video zu groß (max. 200 MB) – bitte kürzer aufnehmen");
+    let poster = null;
+    if (meta.poster) { try { poster = await uploadImageBlob(meta.poster); } catch {} }
+    const r = await api("/api/cats/" + c.id + "/media", { method: "POST", body: JSON.stringify({ kind: "video", mime: videoMime(file), size: file.size, duration: meta.duration || null }) });
+    const id = r.media.id, n = r.media.chunks, cs = r.chunk_size;
+    for (let i = 0; i < n; i++) {
+      const p = Math.round((i / n) * 100);
+      prog("Video wird hochgeladen … " + p + " % (" + mb(file.size) + ")", p + " %");
+      await putChunkRetry("/api/media/" + id + "/chunks/" + i, file.slice(i * cs, Math.min(file.size, (i + 1) * cs)));
+    }
+    await api("/api/media/" + id + "/done", { method: "POST", body: JSON.stringify({ poster_id: poster }) });
+  }
+  async function uploadMedia(c, files) {
+    if (S.cats.uploading) { toast("Es läuft schon ein Upload …"); return; }
+    let ok = 0;
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const pre = files.length > 1 ? i + 1 + "/" + files.length + " · " : "";
+      const prog = (text, short) => { S.cats.uploading = { cat: c.id, text: pre + text, short }; renderUpBar(); };
+      try {
+        const isVideo = (f.type || "").startsWith("video/") || /\.(mp4|mov|webm|3gp|mkv|m4v)$/i.test(f.name || "");
+        if (isVideo) await uploadVideo(c, f, prog); else await uploadPhoto(c, f, prog);
+        ok++;
+      } catch (e) { toast((files.length > 1 ? (f.name || "Datei") + ": " : "") + e.message, 6000); }
+    }
+    S.cats.uploading = null;
+    await loadCats();
+    renderUpBar();
+    if (ok) toast(ok === 1 ? "Gespeichert ✓" : ok + " Dateien gespeichert ✓");
+  }
+
+  // Ansicht: Foto groß / Video abspielen, wischen, löschen, als Profilbild
+  const MV = { list: [], i: 0, cat: null };
+  function openMedia(c, id) {
+    MV.cat = c; MV.list = mediaOf(c.id); MV.i = Math.max(0, MV.list.findIndex((m) => m.id === id));
+    $("mviewer").hidden = false;
+    drawMedia();
+  }
+  function drawMedia() {
+    const m = MV.list[MV.i];
+    if (!m) { closeMedia(); return; }
+    const st = $("mv-stage");
+    st.innerHTML = m.kind === "video"
+      ? '<video controls autoplay playsinline preload="metadata"' + (m.poster_id ? ' poster="' + esc(photoUrl(m.poster_id)) + '"' : "") + ' src="/api/media/' + esc(m.id) + "/raw?t=" + encodeURIComponent(S.token) + '"></video>'
+      : '<img alt="" src="' + esc(photoUrl(m.image_id)) + '" />';
+    const d = new Date(m.created_at);
+    $("mv-info").textContent = (MV.i + 1) + " / " + MV.list.length + " · " + d.toLocaleDateString("de-DE", { day: "numeric", month: "numeric", year: "numeric" });
+    $("mv-cap").textContent = m.caption || "✎ Beschreibung";
+    $("mv-cap").classList.toggle("muted", !m.caption);
+    $("mv-star").hidden = m.kind !== "image";
+    $("mv-prev").style.visibility = MV.i > 0 ? "visible" : "hidden";
+    $("mv-next").style.visibility = MV.i < MV.list.length - 1 ? "visible" : "hidden";
+  }
+  function closeMedia() { $("mviewer").hidden = true; $("mv-stage").innerHTML = ""; }
+  function stepMedia(n) { const j = MV.i + n; if (j >= 0 && j < MV.list.length) { MV.i = j; drawMedia(); } }
+  $("mv-close").addEventListener("click", closeMedia);
+  $("mv-prev").addEventListener("click", () => stepMedia(-1));
+  $("mv-next").addEventListener("click", () => stepMedia(1));
+  $("mv-star").addEventListener("click", async () => {
+    const m = MV.list[MV.i];
+    try { await api("/api/cats/" + m.cat_id, { method: "PATCH", body: JSON.stringify({ photo_id: m.image_id }) }); toast("Profilbild gesetzt ⭐"); loadCats(); if (S.care) refreshDay(); }
+    catch (e) { toast(e.message); }
+  });
+  $("mv-del").addEventListener("click", async () => {
+    const m = MV.list[MV.i];
+    if (!confirm(m.kind === "video" ? "Video löschen?" : "Foto löschen?")) return;
+    try {
+      await api("/api/media/" + m.id, { method: "DELETE" });
+      S.cats.media = S.cats.media.filter((x) => x.id !== m.id);
+      MV.list.splice(MV.i, 1);
+      if (MV.i >= MV.list.length) MV.i = MV.list.length - 1;
+      toast("Gelöscht");
+      if (MV.list.length) drawMedia(); else closeMedia();
+      loadCats();
+    } catch (e) { toast(e.message); }
+  });
+  $("mv-cap").addEventListener("click", async () => {
+    const m = MV.list[MV.i];
+    const v = prompt("Beschreibung:", m.caption || "");
+    if (v == null) return;
+    try { const r = await api("/api/media/" + m.id, { method: "PATCH", body: JSON.stringify({ caption: v }) }); Object.assign(m, r.media); drawMedia(); loadCats(); }
+    catch (e) { toast(e.message); }
+  });
+  (function () {
+    let x0 = null, y0 = null;
+    const el = $("mv-stage");
+    el.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+    el.addEventListener("touchend", (e) => {
+      if (x0 == null) return;
+      const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+      if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) stepMedia(dx < 0 ? 1 : -1);
+      else if (dy > 110 && Math.abs(dy) > Math.abs(dx) * 1.5) closeMedia();
+      x0 = null;
+    }, { passive: true });
+  })();
+
   // ---------- Wochenplaner ----------
   const WD_NAMES = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
   const WL_KINDS = [["goal", "Wochenziele"], ["task", "Wichtige Aufgaben diese Woche"], ["call", "Anrufe & Mails"]];
@@ -1511,6 +1927,12 @@
     return html + "</span>";
   }
 
+  function wdEv(e) {
+    const cat = e.cat_id && catById(e.cat_id);
+    return '<button class="wd-ev" data-ev="' + esc(e.event_id) + '"><span class="dot" style="background:' + esc(e.for_user ? colorOf(e.for_user) : colorOf(e.created_by)) +
+      '"></span><span class="tm">' + (e.all_day ? "" : esc(e.start_local.slice(11))) + "</span><span>" + esc(e.title) +
+      (cat && !e.title.includes(cat.name) ? ' <small class="wd-cat">· ' + esc(cat.name) + "</small>" : "") + "</span></button>";
+  }
   function renderWeek() {
     const st = S.cal.week, en = addDays(st, 6);
     const sameMonth = st.slice(5, 7) === en.slice(5, 7);
@@ -1526,10 +1948,7 @@
         '<div class="wd-head"><span class="wd-name">' + WD_NAMES[i] + '</span><span class="wd-date">' + fmtDM(k) + "</span>" +
         '<button class="wd-add" data-addev="' + k + '" aria-label="Termin am ' + fmtDM(k) + ' hinzufügen">＋</button></div>';
       if (evs.length) {
-        html += '<div class="wd-events">' + evs.map((e) => '<button class="wd-ev" data-ev="' + esc(e.event_id) + '"><span class="dot" style="background:' +
-          esc(e.for_user ? colorOf(e.for_user) : colorOf(e.created_by)) + '"></span><span class="tm">' + (e.all_day ? "" : esc(e.start_local.slice(11))) +
-          "</span><span>" + esc(e.title) + (e.cat_id && catById(e.cat_id) && !e.title.includes(catById(e.cat_id).name) ? ' <small class="wd-cat">· ' + esc(catById(e.cat_id).name) + "</small>" : "") +
-          "</span></button>").join("") + "</div>";
+        html += '<div class="wd-events">' + evs.map(wdEv).join("") + "</div>";
       }
       html += '<div class="wd-rows">';
       for (const it of wk.items) {
@@ -1613,7 +2032,7 @@
   }
   function closeSheet() { $("sheet").hidden = true; $("sheet-backdrop").hidden = true; $("sheet").innerHTML = ""; }
   $("sheet-backdrop").addEventListener("click", closeSheet);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeSheet(); $("viewer").hidden = true; } });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeSheet(); $("viewer").hidden = true; closeMedia(); } });
 
   // ---------- Profil ----------
   const AVATARS = ["🐱", "😺", "😸", "🐈", "🐈‍⬛", "🦁", "🐯", "🦊", "🐰", "🐻", "🐼", "🐨", "🦄", "🐶", "🦋", "🌸", "🌿", "🍀", "⭐", "🌙", "🍓", "🧁", "🎀", "🐾"];

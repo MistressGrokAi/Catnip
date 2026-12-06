@@ -1,6 +1,8 @@
 // Catnip – Server (REST-API). Läuft auf Cloudflare Pages (dist/_worker.js);
 // Erinnerungen (runReminders) und Pflege-Ampel (runCare) ruft der Cron-Worker in cron/ jede Minute auf.
 
+import { listMedia, addMedia, putChunk, finishMedia, editMedia, deleteMedia, mediaRaw } from "./media.js";
+import { listStock, saveStock, addStock, deleteStock } from "./stock.js";
 import { notifyUsers, webPushConfigured } from "./push.js";
 import { fcmConfigured } from "./fcm.js";
 import {
@@ -155,7 +157,27 @@ async function route(request, env, ctx) {
     m = path.match(/^\/api\/care\/tasks\/([a-z0-9]{8,40})$/);
     if (m && method === "PATCH") { const r = await saveTask(request, env, m[1]); statusLater(); return json(r); }
     if (m && method === "DELETE") { const r = await deleteTask(env, m[1]); statusLater(); return json(r); }
-    if (path === "/api/cats" && method === "GET") return json(await listCats(env));
+    if (path === "/api/cats" && method === "GET") { const [a, b] = await Promise.all([listCats(env), listMedia(env)]); return json({ ...a, ...b }); }
+    m = path.match(/^\/api\/cats\/([a-z0-9]{8,40})\/media$/);
+    if (m && method === "POST") return json(await addMedia(request, env, m[1]), 201);
+    m = path.match(/^\/api\/media\/([a-z0-9]{8,40})\/chunks\/(\d{1,4})$/);
+    if (m && method === "PUT") return json(await putChunk(request, env, m[1], m[2]));
+    m = path.match(/^\/api\/media\/([a-z0-9]{8,40})\/done$/);
+    if (m && method === "POST") return json(await finishMedia(request, env, m[1]));
+    m = path.match(/^\/api\/media\/([a-z0-9]{8,40})\/raw$/);
+    if (m && method === "GET") return mediaRaw(request, env, m[1]);
+    m = path.match(/^\/api\/media\/([a-z0-9]{8,40})$/);
+    if (m && method === "PATCH") return json(await editMedia(request, env, m[1]));
+    if (m && method === "DELETE") return json(await deleteMedia(env, m[1]));
+
+    // --- Vorrat (Futter, Streu) ---
+    if (path === "/api/stock" && method === "GET") return json({ items: await listStock(env) });
+    if (path === "/api/stock" && method === "POST") return json(await saveStock(request, env, null), 201);
+    m = path.match(/^\/api\/stock\/([a-z0-9]{8,40})\/add$/);
+    if (m && method === "POST") return json(await addStock(request, env, m[1]));
+    m = path.match(/^\/api\/stock\/([a-z0-9]{8,40})$/);
+    if (m && method === "PATCH") return json(await saveStock(request, env, m[1]));
+    if (m && method === "DELETE") return json(await deleteStock(env, m[1]));
     if (path === "/api/cats" && method === "POST") return json(await saveCat(request, env, me, null, statusLater), 201);
     m = path.match(/^\/api\/cats\/([a-z0-9]{8,40})\/records$/);
     if (m && method === "POST") return json(await saveRecord(request, env, m[1], null), 201);

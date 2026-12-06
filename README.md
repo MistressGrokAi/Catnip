@@ -9,7 +9,9 @@ Regeln (täglich, wöchentlich, alle 2 Wochen, monatlich, alle n Tage), **Ampel*
 (Android), Termine wie Impfungen unter „Demnächst“. Reiter **Katzen**: Profil pro Katze mit Foto, eigenen
 Status-Optionen, Steckbrief (Geburtstag, Rasse, Chip, Tierarzt, Futter …), **Gesundheit** (Krankheiten,
 Medikamente, Allergien, Impfungen, Tierarzt, Gewicht, Notizen), eigenen Pflege-Aufgaben und Terminen – die
-Termine einer Katze und ihr Geburtstag (automatisch, jährlich, Erinnerung 9 Uhr) stehen im Kalender. Dazu **Chat** (Text, Fotos, Antworten, Gelesen-Häkchen),
+Termine einer Katze und ihr Geburtstag (automatisch, jährlich, Erinnerung 9 Uhr) stehen im Kalender; **Fotos & Videos** pro
+Katze (Galerie oder Kamera in der App). **Vorrat** (Futter, Streu): Stand, „reicht noch … Tage“, Push wenn knapp. Pflege-Regel
+„im Wechsel“ (z. B. 7 Tage an, 7 Tage aus) und Pause. Monat und Tag im bunten Planer-Design. Dazu **Chat** (Text, Fotos, Antworten, Gelesen-Häkchen),
 **Push-Benachrichtigungen** und **Updates direkt aus der App**.
 
 ## Aufbau
@@ -34,6 +36,9 @@ Kontoname nirgends vorkommt – sonst schlägt der Build fehl.
 | `src/api.js` | gesamte API + Erinnerungen (`runReminders`) |
 | `src/care.js` | Pflege: Katzen, Aufgaben, Einträge, Ampel-Meldungen (`runCare`), Statusleiste, Miau |
 | `cat_records` (D1) | Gesundheits-Einträge pro Katze; Geburtstage sind Termine mit `kind='birthday'` (nur im Katzen-Profil änderbar) |
+| `src/stock.js` | Vorrat: Verbrauch pro Pflege-Eintrag oder pro Tag, „reicht noch“, Push wenn knapp (`runStock` im Cron) |
+| `src/media.js` | Fotos/Videos pro Katze; Videos in 8-MB-Stücken in KV (`vid:<id>:<n>`), Abspielen mit Range |
+| `scripts/make-icon.py` | erzeugt das App-Icon (SVG + Android-Vektor) |
 | `public/care.js` | Rechenregeln (fällig, Ampel, Ruhezeit, Katzenklo) – gemeinsam für Server und App |
 | `care_counts` (D1) | **nur im Backend:** wie oft wer welche Aufgabe eingetragen hat – nur ein Zähler pro Person und Aufgabe, ohne Zeitpunkt. Die App zeigt das nirgends an, es gibt auch keine API dafür. Ansehen: Cloudflare → D1 → `catnip-db` → `care_counts` |
 | `migrations/` | Datenbank-Änderungen für bestehende Installationen (`wrangler d1 execute catnip-db --remote --file …`) |

@@ -12,7 +12,7 @@
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
-  <link rel="stylesheet" href="/styles.css?v=4" />
+  <link rel="stylesheet" href="/styles.css?v=5" />
 </head>
 <body>
   <!-- Anmeldung -->
@@ -126,6 +126,7 @@
             <div class="btn-row">
               <button id="manage-tasks" class="ghost small">Aufgaben verwalten</button>
               <button id="manage-cats" class="ghost small">Katzen</button>
+              <button id="manage-stock" class="ghost small">Vorrat</button>
             </div>
           </div>
           <div class="card" id="status-card" hidden>
@@ -171,8 +172,15 @@
   <div id="sheet" class="sheet" hidden role="dialog" aria-modal="true"></div>
   <div id="viewer" class="viewer" hidden><img id="viewer-img" alt="" /></div>
   <div id="toast" class="toast" hidden></div>
+  <div id="upbar" class="upbar" hidden></div>
+  <div id="mviewer" class="mviewer" hidden>
+    <div class="mv-top"><button id="mv-close" class="icon-btn" aria-label="Schließen">✕</button><span id="mv-info"></span>
+      <button id="mv-star" class="icon-btn" aria-label="Als Profilbild">⭐</button><button id="mv-del" class="icon-btn" aria-label="Löschen">🗑️</button></div>
+    <div id="mv-stage" class="mv-stage"></div>
+    <div class="mv-bottom"><button id="mv-prev" class="icon-btn" aria-label="Zurück">‹</button><button id="mv-cap" class="mv-cap"></button><button id="mv-next" class="icon-btn" aria-label="Weiter">›</button></div>
+  </div>
 
-  <script type="module" src="/care.js?v=4"></script>
-  <script type="module" src="/app.js?v=4"></script>
+  <script type="module" src="/care.js?v=5"></script>
+  <script type="module" src="/app.js?v=5"></script>
 </body>
 </html>
