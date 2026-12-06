@@ -121,10 +121,23 @@ for (const f of ["ic_launcher_foreground", "ic_launcher_background", "ic_launche
   write(RES + "/drawable/" + f + ".xml", read("scripts/native/" + f + ".xml"));
 }
 for (const f of ["ic_launcher", "ic_launcher_round"]) write(RES + "/mipmap-anydpi-v26/" + f + ".xml", read("scripts/native/ic_launcher.xml"));
-// Alte PNG-Vordergründe von Capacitor entfernen, damit nur unser Vektor gilt
+// Icons aus der Capacitor-Vorlage entfernen, damit nur unseres gilt. Wichtig: drawable-v24/ic_launcher_foreground.xml
+// (Android-Roboter) hätte sonst auf allen Geräten ab Android 7 Vorrang vor drawable/ic_launcher_foreground.xml.
+const OURS = ["ic_launcher_foreground", "ic_launcher_background", "ic_launcher_monochrome", "ic_stat_icon"];
 for (const d of fs.readdirSync(RES)) {
-  if (!d.startsWith("mipmap-") || d.includes("anydpi")) continue;
-  for (const f of ["ic_launcher_foreground.png"]) { try { fs.unlinkSync(RES + "/" + d + "/" + f); } catch {} }
+  if (d.startsWith("drawable") && d !== "drawable") {
+    for (const f of fs.readdirSync(RES + "/" + d)) {
+      if (OURS.includes(f.replace(/\.(xml|png|webp)$/, ""))) { fs.unlinkSync(RES + "/" + d + "/" + f); log("entfernt: " + d + "/" + f); }
+    }
+  }
+  if (d.startsWith("mipmap-") && !d.includes("anydpi")) {
+    try { fs.unlinkSync(RES + "/" + d + "/ic_launcher_foreground.png"); } catch {}
+    // Fertige Bilder für ältere Geräte/Starter, die keine adaptiven Icons nutzen
+    for (const f of ["ic_launcher.png", "ic_launcher_round.png"]) {
+      const src = "scripts/native/" + d + "/" + f;
+      if (fs.existsSync(src)) fs.copyFileSync(src, RES + "/" + d + "/" + f);
+    }
+  }
 }
 write(RES + "/values/catnip_colors.xml", `<?xml version="1.0" encoding="utf-8"?>
 <resources>
