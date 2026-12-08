@@ -1175,7 +1175,10 @@
     const p = peer();
     try {
       const r = await api("/api/push/miau", { method: "POST" });
-      toast(r.ok ? "Miau an " + (p ? p.name : "die andere Person") + " geschickt 🐱" : "Miau gesendet – aber " + (p ? p.name : "das andere Handy") + " hat noch keine Benachrichtigungen eingerichtet");
+      const who = p ? p.name : "die andere Person";
+      toast(r.ok ? "Miau an " + who + " geschickt 🐱"
+        : r.failed ? "Miau konnte nicht zugestellt werden – bitte später nochmal versuchen"
+        : "Miau gesendet – aber " + who + " hat noch keine Benachrichtigungen eingerichtet");
     } catch (e) { toast(e.message); }
   }
   $("miau-btn").addEventListener("click", (e) => sendMiau(e.currentTarget));

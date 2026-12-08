@@ -523,7 +523,7 @@ export async function sendMiau(env, me, toIds) {
   return notifyUsers(env, toIds, {
     title: "🐱 Miau!",
     body: (me.avatar ? me.avatar + " " : "") + me.name + " miaut dich an",
-    channel: "miau", sound: "miau", tag: "miau-" + me.id, data: { type: "miau", from: me.id },
+    channel: "miau", sound: "miau", tag: "miau-" + me.id, data: { type: "miau", sender: me.id }, // "from" ist bei FCM reserviert
   });
 }
 

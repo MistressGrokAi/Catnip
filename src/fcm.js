@@ -64,7 +64,11 @@ export async function sendFcm(env, token, payload) {
   if (!sa) throw new Error("FCM nicht konfiguriert");
   const access = await getAccessToken(env);
   const data = {};
-  for (const [k, v] of Object.entries(payload.data || {})) data[k] = String(v);
+  // FCM lehnt reservierte Schlüssel ab ("from", "notification", "message_type", "google.*", "gcm.*")
+  for (const [k, v] of Object.entries(payload.data || {})) {
+    const key = /^(from|notification|message_type|collapse_key)$|^(google|gcm)/i.test(k) ? "x_" + k : k;
+    data[key] = String(v);
+  }
   let message;
   if (payload.dataOnly) {
     // Stille Datennachricht (z. B. Statusleiste): die App entscheidet selbst, was sie anzeigt
