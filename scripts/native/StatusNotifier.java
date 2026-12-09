@@ -35,7 +35,7 @@ public class StatusNotifier {
     static final String CH_MIAU = "miau";
     static final String CH_CARE = "care";
     static final int ID = 4711;
-    static final String[] KEYS = {"title", "text", "icon_text", "when", "level", "worst", "lines"};
+    static final String[] KEYS = {"title", "text", "icon_text", "when", "level", "worst", "lines", "widget"};
 
     static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("catnip_status", Context.MODE_PRIVATE);
@@ -89,8 +89,10 @@ public class StatusNotifier {
             String v = data.get(k);
             if (v != null) e.putString(k, v);
         }
+        if (data.get("widget") != null) e.putLong("widget_at", System.currentTimeMillis());
         e.apply();
         show(c);
+        CatnipWidget.refreshAll(c); // Widget auch bei ausgeschalteter Statusleiste aktuell halten
     }
 
     static void setEnabled(Context c, boolean on) {

@@ -160,10 +160,10 @@ export async function currentStatus(env, nowMs = Date.now()) {
   return statusPayload(tasks, last, counts, cats, nowMs, await statusExtras(env, stock, nowMs));
 }
 
-// Zusatzzeilen der Übersicht: nächster Termin (7 Tage, ohne tägliche) und knapper Vorrat
+// Zusatz für Übersicht und Widget: nächster Termin (7 Tage, ohne tägliche) und Vorrat (Übersicht: nur wenn knapp)
 const WD = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
 async function statusExtras(env, stock, nowMs) {
-  const out = [];
+  const out = [], items = [];
   try {
     const today = localDay(nowMs), to = nowMs + 7 * 864e5;
     const rows = (await env.DB.prepare("SELECT * FROM events WHERE start_at < ? AND (recurrence IS NOT NULL OR COALESCE(end_at, start_at) >= ?)")
@@ -184,15 +184,20 @@ async function statusExtras(env, stock, nowMs) {
       const tomorrow = localDay(parseLocal(today + "T12:00") + 864e5);
       const dd = new Date(d + "T12:00:00Z");
       const label = d === today ? "Heute" : d === tomorrow ? "Morgen" : WD[dd.getUTCDay()] + " " + Number(d.slice(8)) + "." + Number(d.slice(5, 7)) + ".";
-      out.push("📅 " + label + (best.ev.all_day ? "" : " " + localDateTime(best.occ).slice(11, 16)) + " · " + best.ev.title);
+      const when = label + (best.ev.all_day ? "" : " " + localDateTime(best.occ).slice(11, 16));
+      out.push("📅 " + when + " · " + best.ev.title);
+      items.push({ k: "e", i: "📅", n: String(best.ev.title).slice(0, 40), v: when });
     }
   } catch (e) { console.log("Übersicht/Termin:", e && e.message); }
   for (const x of stock || []) {
-    if (!x.low && !x.empty) continue;
     const rest = x.empty ? "leer" : x.days_left != null ? "noch ~" + x.days_left + " Tage" : "noch " + x.amount + (x.unit ? " " + x.unit : "");
+    const dl = x.days_left != null ? Math.round(x.days_left) : null;
+    const short = x.empty ? "leer" : dl != null ? (x.days_left < 1 ? "< 1 Tag" : "~" + dl + (dl === 1 ? " Tag" : " Tage")) : x.amount + (x.unit ? " " + x.unit : "");
+    items.push({ k: "s", id: x.id, i: x.icon || "📦", n: x.name, v: short, l: x.empty ? 2 : x.low ? 1 : 0 });
+    if (!x.low && !x.empty) continue;
     out.push("📦 " + (x.icon ? x.icon + " " : "") + x.name + ": " + rest);
   }
-  return out;
+  return { lines: out, items };
 }
 
 export async function getCare(env, url) {
@@ -592,10 +597,11 @@ export async function sendMiau(env, me, toIds) {
 export async function pushStatus(env, force = false, nowMs = Date.now()) {
   if (!fcmConfigured(env)) return { sent: 0 };
   const st = await currentStatus(env, nowMs);
-  const sig = [st.title, st.text, st.icon_text, st.when, st.level, st.worst, st.lines].join("|");
+  const sig = [st.title, st.text, st.icon_text, st.when, st.level, st.worst, st.lines, st.widget].join("|");
   if (!force && sig === (await getState(env, "status_sig"))) return { sent: 0, same: true };
   await setState(env, "status_sig", sig);
-  const rows = (await env.DB.prepare("SELECT token FROM fcm_tokens WHERE COALESCE(status,1)=1").all()).results || [];
+  // An alle Android-Geräte: auch bei ausgeschalteter Statusleiste braucht das Widget die Daten (das Handy entscheidet, was es zeigt)
+  const rows = (await env.DB.prepare("SELECT token FROM fcm_tokens WHERE COALESCE(platform,'android')='android'").all()).results || [];
   let sent = 0;
   await Promise.all(rows.map(async (r) => {
     try {

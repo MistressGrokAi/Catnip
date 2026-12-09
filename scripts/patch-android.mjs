@@ -66,7 +66,7 @@ if (!read(MANIFEST).includes(".fileprovider")) {
 }
 
 // 4) Eigene Java-Klassen + Registrierung in MainActivity
-for (const f of ["CatnipNative", "StatusNotifier", "CatnipMessagingService"]) fs.copyFileSync("scripts/native/" + f + ".java", PKG_DIR + "/" + f + ".java");
+for (const f of ["CatnipNative", "StatusNotifier", "CatnipMessagingService", "CatnipWidget"]) fs.copyFileSync("scripts/native/" + f + ".java", PKG_DIR + "/" + f + ".java");
 const MAIN = PKG_DIR + "/MainActivity.java";
 let main = read(MAIN);
 if (!main.includes("StatusNotifier.ensureChannels")) {
@@ -108,6 +108,29 @@ public class MainActivity extends BridgeActivity {
     ag = ag.replace(/dependencies\s*\{/, 'dependencies {\n    implementation "com.google.firebase:firebase-messaging:23.3.1"');
     write(APP_GRADLE, ag);
     log("build.gradle: firebase-messaging");
+  }
+}
+
+// 4b2) Widget (Start- und Sperrbildschirm): Ressourcen aus scripts/native/res + Empfänger im Manifest
+{
+  const copyDir = (src, dst) => {
+    for (const e of fs.readdirSync(src, { withFileTypes: true })) {
+      if (e.isDirectory()) copyDir(src + "/" + e.name, dst + "/" + e.name);
+      else write(dst + "/" + e.name, fs.readFileSync(src + "/" + e.name, "utf8"));
+    }
+  };
+  copyDir("scripts/native/res", RES);
+  let mx = read(MANIFEST);
+  if (!mx.includes(".CatnipWidget")) {
+    mx = mx.replace(/<\/application>/, `    <receiver android:name=".CatnipWidget" android:exported="false" android:label="Catnip">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/catnip_widget_info" />
+        </receiver>
+    </application>`);
+    write(MANIFEST, mx);
+    log("Widget: Empfänger + Ressourcen");
   }
 }
 

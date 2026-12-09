@@ -146,7 +146,7 @@
     if (tab === "chat") { scrollToBottom(); markRead(); }
     if (tab === "cal") loadCalendar();
     if (tab === "cats") { renderCats(); loadCats(); }
-    if (tab === "more") { refreshPushState(); renderVersion(); renderStatusCard(); }
+    if (tab === "more") { refreshPushState(); renderVersion(); renderStatusCard(); renderWidgetCard(); }
     $("care-badge").hidden = !(S.careWorst >= 2 && tab !== "cal");
     schedule();
   }
@@ -992,6 +992,7 @@
     openSheet(head(x) + '<dl class="tinfo">' + info + "</dl>" +
       '<h4 class="hist-h">Verlauf</h4><div class="hist">' + (hist || '<div class="ev-empty">Noch keine Einträge.</div>') + "</div>" +
       (d.more ? '<div class="btn-row center-row"><button class="ghost small" id="ti-more">Mehr anzeigen</button></div>' : "") +
+      '<div class="btn-row center-row wbtn-row"><button type="button" class="ghost small wbtn" id="ti-widget" hidden></button></div>' +
       '<div class="form-buttons"><button type="button" class="ghost" id="ti-edit">⚙️ Bearbeiten</button><button type="button" class="primary" id="ti-add">＋ Eintrag</button></div>',
       (root) => {
         root.querySelector(".hist").addEventListener("click", (e) => {
@@ -1003,6 +1004,7 @@
         if (more) more.addEventListener("click", () => taskInfo(taskId, limit + 60));
         root.querySelector("#ti-add").addEventListener("click", () => logForm(x.id, null));
         root.querySelector("#ti-edit").addEventListener("click", () => taskForm(x));
+        wireWidgetBtn(root.querySelector("#ti-widget"), "t:" + x.id, ["＋ Ins Widget", "✓ Im Widget"]);
       });
   }
 
@@ -1024,6 +1026,7 @@
       '<form class="wl-add" id="cat-st"><input type="text" maxlength="60" placeholder="Eigener Status …" /><button class="primary small" type="submit">OK</button></form>' +
       (cat.status_text ? '<p class="hint">Seit ' + esc(CC().clock(Date.parse(cat.status_at), Date.now())) +
         ' · <button type="button" class="linkish" data-stclear>Status entfernen</button></p>' : "") +
+      '<div class="btn-row center-row wbtn-row"><button type="button" class="ghost small wbtn" id="cat-widget" hidden></button></div>' +
       '<div class="form-buttons"><button type="button" class="ghost" id="cat-prof">📋 Profil, Gesundheit & Termine ›</button></div>',
       (root) => {
         root.querySelectorAll("[data-st]").forEach((b) => b.addEventListener("click", () => setStatus(b.dataset.st)));
@@ -1032,6 +1035,7 @@
         const own = root.querySelector("#cat-st");
         own.addEventListener("submit", (e) => { e.preventDefault(); const v = own.querySelector("input").value.trim(); if (v) setStatus(v); });
         root.querySelector("#cat-prof").addEventListener("click", () => { closeSheet(); openCat(cat.id); });
+        wireWidgetBtn(root.querySelector("#cat-widget"), "c:" + cat.id, ["＋ Status ins Widget", "✓ Status im Widget"]);
       });
   }
 
@@ -1227,6 +1231,87 @@
   $("manage-tasks").addEventListener("click", () => manageTasks());
   $("manage-cats").addEventListener("click", () => manageCats());
   $("manage-stock").addEventListener("click", () => manageStock());
+
+  // ---------- Widget (Android: Start- und Sperrbildschirm) ----------
+  // Die Auswahl liegt auf dem Handy (jede Person stellt ihr eigenes Widget zusammen); die Daten kommen mit dem Status.
+  async function widgetAvail() { const info = await nativeInfo(); return !!(info && info.widget && Plugins.CatnipNative); }
+  const wKey = (o) => (o.id ? o.k + ":" + o.id : o.k);
+  const parseWidget = (st) => { try { return (st && st.widget && JSON.parse(st.widget).items) || []; } catch { return []; } };
+  async function widgetItemsNow() {
+    let items = parseWidget(S.care && S.care.status);
+    if (!items.length) { try { const st = await api("/api/status"); statusSync(st); items = parseWidget(st); } catch {} }
+    return items;
+  }
+  // Standard, solange nichts gewählt ist: Aufgaben mit Ampel + nächster Termin (wie im Widget selbst)
+  const wDefault = (items) => items.filter((o) => (o.k === "t" && o.l >= 0 && o.l <= 3) || o.k === "e").map(wKey).concat("e");
+  async function widgetSel(items) {
+    S.widget = await Plugins.CatnipNative.getWidget();
+    return S.widget.custom ? S.widget.items : wDefault(items || parseWidget(S.care && S.care.status));
+  }
+  async function widgetToggle(key, items) {
+    let sel = await widgetSel(items);
+    const on = !sel.includes(key);
+    sel = sel.filter((k) => k !== key);
+    if (on) sel.push(key);
+    const r = await Plugins.CatnipNative.setWidget({ items: [...new Set(sel)] });
+    S.widget = Object.assign({}, S.widget, { custom: true, items: sel, placed: r && r.placed != null ? r.placed : S.widget.placed });
+    return on;
+  }
+  async function wireWidgetBtn(btn, key, labels) {
+    if (!btn || !(await widgetAvail())) return;
+    const paint = (on) => { btn.textContent = on ? labels[1] : labels[0]; btn.classList.toggle("on", on); };
+    try { paint((await widgetSel()).includes(key)); } catch { return; }
+    btn.hidden = false;
+    btn.addEventListener("click", async () => {
+      try {
+        const on = await widgetToggle(key);
+        paint(on);
+        toast(on ? "Im Widget ✓" + (S.widget && !S.widget.placed ? " – Widget noch unter Mehr → Widget hinzufügen" : "") : "Aus dem Widget genommen");
+      } catch (e) { toast(e.message); }
+    });
+  }
+  const W_GROUPS = [["t", "Aufgaben"], ["c", "Katzen-Status"], ["e", "Termin"], ["s", "Vorrat"]];
+  async function renderWidgetCard() {
+    const ok = await widgetAvail();
+    $("widget-card").hidden = !ok;
+    if (!ok) return;
+    const items = (await widgetItemsNow()).slice();
+    if (!items.some((o) => o.k === "e")) items.push({ k: "e", i: "📅", n: "", v: "zurzeit keiner" });
+    let sel;
+    try { sel = new Set(await widgetSel(items)); } catch (e) { $("widget-state").textContent = e.message; return; }
+    let h = "";
+    for (const [k, title] of W_GROUPS) {
+      const its = items.filter((o) => o.k === k);
+      if (!its.length) continue;
+      h += '<div class="wsel-h">' + title + "</div>" + its.map((o) => {
+        const on = sel.has(wKey(o));
+        return '<button type="button" class="wsel-row' + (on ? " on" : "") + '" data-wkey="' + esc(wKey(o)) + '"><span class="wsel-tog">' + (on ? "✓" : "＋") + "</span>" +
+          '<span class="wsel-n">' + esc(o.i + " " + (k === "e" ? "Nächster Termin" : o.n)) + "</span><small>" + esc(k === "e" ? (o.n ? o.v + " · " + o.n : o.v) : o.v) + "</small></button>";
+      }).join("");
+    }
+    $("widget-list").innerHTML = h;
+    const n = [...sel].filter((k) => items.some((o) => wKey(o) === k)).length;
+    $("widget-state").textContent = S.widget.placed ? "Auf deinem Bildschirm ✓ · " + n + " ausgewählt" : n + " ausgewählt · noch nicht auf dem Bildschirm";
+    $("widget-pin").hidden = !S.widget.canPin;
+  }
+  $("widget-list").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-wkey]");
+    if (!b) return;
+    try { await widgetToggle(b.dataset.wkey, await widgetItemsNow()); } catch (err) { toast(err.message); }
+    renderWidgetCard();
+  });
+  $("widget-pin").addEventListener("click", async () => {
+    try { await Plugins.CatnipNative.pinWidget(); toast("Jetzt auf „Hinzufügen“ tippen"); } catch (e) { toast(e.message); }
+    setTimeout(renderWidgetCard, 4000);
+  });
+  $("widget-help").addEventListener("click", () => openSheet("<h3>Widget auf den Sperrbildschirm</h3>" +
+    '<p><b>Google Pixel</b> (Android 16 und neuer): Einstellungen → Display → Sperrbildschirm → „Widgets auf dem Sperrbildschirm“ einschalten. ' +
+    "Dann auf dem Sperrbildschirm nach links wischen → Bearbeiten → Catnip auswählen.</p>" +
+    '<p><b>Samsung</b>: Im Galaxy Store die App „Good Lock“ installieren → Modul „LockStar“ → Sperrbildschirm bearbeiten → Widget hinzufügen → Catnip.</p>' +
+    '<p class="muted">Andere Handys: Bei vielen geht es nur auf dem Startbildschirm – dafür hier „Zum Startbildschirm“ oder lange auf den Startbildschirm drücken → Widgets → Catnip.</p>' +
+    '<div class="form-buttons"><button type="button" class="primary" id="wh-ok">OK</button></div>', (root) => {
+      root.querySelector("#wh-ok").addEventListener("click", closeSheet);
+    }));
 
   // ---------- Miau ----------
   let miauAudio = null;

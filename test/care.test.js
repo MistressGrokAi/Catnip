@@ -75,6 +75,16 @@ test("Statusleiste ändert sich nicht jede Minute", () => {
   // Mini-Übersicht (ausgeklappt / Sperrbildschirm): eine Zeile pro Aufgabe + Katzen + Zusatzzeilen
   const ov = statusPayload(tasks, last, { f: 1, a: 1 }, cats, at("2026-12-06T09:01:00Z"), ["📅 Morgen 10:00 · Tierarzt"]).lines.split("\n");
   assert.deepEqual(ov, ["🟢 🍽️ Futter · 1/3 · 08:12", "🟢 🧹 Katzenklo · 94 % frisch", "⬜ 👁️ Augen · 1/2", "🐈 Feline: im Zimmer", "📅 Morgen 10:00 · Tierarzt"]);
+  // Widget: alle Aufgaben und Katzen mit Schlüssel, Text und Punkt
+  const w = JSON.parse(statusPayload(tasks, last, { f: 1, a: 1 }, [{ id: "c1", ...cats[0] }], at("2026-12-06T09:01:00Z"),
+    { lines: [], items: [{ k: "e", i: "📅", n: "Tierarzt", v: "Morgen 10:00" }] }).widget).items;
+  assert.deepEqual(w, [
+    { k: "t", id: "f", i: "🍽️", n: "Futter", v: "1/3 · 08:12", l: 0 },
+    { k: "t", id: "k", i: "🧹", n: "Katzenklo", v: "94 %", l: 0 },
+    { k: "t", id: "a", i: "👁️", n: "Augen", v: "1/2", l: -1 },
+    { k: "c", id: "c1", i: "🐈", n: "Feline", v: "im Zimmer" },
+    { k: "e", i: "📅", n: "Tierarzt", v: "Morgen 10:00" },
+  ]);
   assert.equal(clock(at("2026-12-05T20:40:00Z"), at("2026-12-06T09:00:00Z")), "gestern 21:40");
 });
 

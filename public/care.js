@@ -124,7 +124,8 @@ export function clock(ms, nowMs) {
  * Inhalt der dauerhaften Statusleisten-Benachrichtigung.
  * tasks: aktive Aufgaben (sortiert), last: {task_id: lastAtMs}, counts: {task_id: Anzahl heute}, cats: [{name, emoji, status_text}]
  */
-export function statusPayload(tasks, last, counts, cats, nowMs, extra = []) {
+export function statusPayload(tasks, last, counts, cats, nowMs, extra = {}) {
+  const ex = Array.isArray(extra) ? { lines: extra, items: [] } : extra || {};
   const today = berlin(nowMs).day;
   const tt = tasks.filter((t) => timed(t));
   const primary = tt.find((t) => t.kind !== "litter") || tt[0] || null;
@@ -153,7 +154,7 @@ export function statusPayload(tasks, last, counts, cats, nowMs, extra = []) {
     lines.push((n >= want ? "✅" : "⬜") + " " + (t.icon ? t.icon + " " : "") + t.name + " · " + n + "/" + want);
   }
   const catText = cats.filter((c) => c.status_text).map((c) => (c.emoji || "🐈") + " " + c.name + ": " + c.status_text);
-  lines.push(...catText, ...extra);
+  lines.push(...catText, ...(ex.lines || []));
   let title = "Catnip", iconText = "🐾", when = 0, lv = 0;
   if (primary) {
     const la = last[primary.id] || 0;
@@ -173,7 +174,35 @@ export function statusPayload(tasks, last, counts, cats, nowMs, extra = []) {
     level: String(lv || 0),
     worst: String(worst),
     lines: lines.join("\n"),
+    widget: JSON.stringify({ items: widgetItems(tasks, last, counts, cats, nowMs).concat(ex.items || []) }),
   };
+}
+
+/**
+ * Daten fürs Android-Widget: alle (nicht pausierten) Aufgaben und alle Katzen mit fertigem Text.
+ * Welche davon das Widget zeigt, stellt jede Person auf ihrem Handy ein (Schlüssel k:id).
+ * l = Punkt: 0–3 Ampel, 5 erledigt, -1 offen, -2 heute nicht dran; ohne l kein Punkt.
+ */
+export function widgetItems(tasks, last, counts, cats, nowMs) {
+  const today = berlin(nowMs).day;
+  const out = [];
+  for (const t of tasks) {
+    if (Number(t.paused)) continue;
+    const la = last[t.id] || 0;
+    const due = isDue(t, today);
+    const want = Number(t.times_per_day) || 0, n = counts[t.id] || 0;
+    const cat = t.cat_id ? cats.find((c) => c.id === t.cat_id) : null;
+    let v, l;
+    if (timed(t)) {
+      l = level(t, la, nowMs);
+      v = t.kind === "litter" ? freshness(t, la, nowMs) + " %" : (due && want ? n + "/" + want + " · " : "") + (la ? clock(la, nowMs) : "noch nie");
+    } else if (due && want) { l = n >= want ? 5 : -1; v = n + "/" + want; }
+    else if (due) { l = -1; v = la ? clock(la, nowMs) : "–"; }
+    else { l = -2; v = "heute nicht"; }
+    out.push({ k: "t", id: t.id, i: t.icon || "✅", n: t.name + (cat ? " · " + cat.name : ""), v, l });
+  }
+  for (const c of cats) out.push({ k: "c", id: c.id, i: c.emoji || "🐈", n: c.name, v: c.status_text || "–" });
+  return out;
 }
 
 if (typeof window !== "undefined") {

@@ -8,6 +8,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -44,6 +45,7 @@ public class CatnipNative extends Plugin {
         o.put("firebase", firebase);
         o.put("canInstall", Build.VERSION.SDK_INT < 26 || c.getPackageManager().canRequestPackageInstalls());
         o.put("status", true); // kann Statusleiste + Miau-Kanal
+        o.put("widget", true); // hat das Start-/Sperrbildschirm-Widget
         call.resolve(o);
     }
 
@@ -76,6 +78,58 @@ public class CatnipNative extends Plugin {
         JSObject o = new JSObject();
         o.put("enabled", StatusNotifier.enabled(getContext()));
         call.resolve(o);
+    }
+
+    // Widget: Auswahl auf diesem Handy lesen/setzen, aufs Startbildschirm legen
+    @PluginMethod
+    public void getWidget(PluginCall call) {
+        Context c = getContext();
+        JSObject o = new JSObject();
+        java.util.List<String> sel = CatnipWidget.selection(c);
+        JSArray a = new JSArray();
+        if (sel != null) for (String s : sel) a.put(s);
+        o.put("custom", sel != null);
+        o.put("items", a);
+        o.put("placed", CatnipWidget.count(c));
+        boolean canPin = false;
+        try { canPin = Build.VERSION.SDK_INT >= 26 && android.appwidget.AppWidgetManager.getInstance(c).isRequestPinAppWidgetSupported(); } catch (Exception ignored) {}
+        o.put("canPin", canPin);
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void setWidget(PluginCall call) {
+        Context c = getContext();
+        try {
+            JSArray a = call.getArray("items");
+            java.util.List<String> l = new java.util.ArrayList<>();
+            if (a != null) for (int i = 0; i < a.length(); i++) {
+                String s = a.getString(i);
+                if (s != null && s.matches("^[a-z](:[a-z0-9]{1,40})?$")) l.add(s);
+            }
+            CatnipWidget.setSelection(c, l);
+            JSObject o = new JSObject();
+            o.put("placed", CatnipWidget.count(c));
+            call.resolve(o);
+        } catch (Exception ex) {
+            call.reject("Widget: " + ex.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void pinWidget(PluginCall call) {
+        Context c = getContext();
+        try {
+            if (Build.VERSION.SDK_INT < 26) { call.reject("Bitte lange auf den Startbildschirm drücken → Widgets → Catnip.", "unsupported"); return; }
+            android.appwidget.AppWidgetManager m = android.appwidget.AppWidgetManager.getInstance(c);
+            if (!m.isRequestPinAppWidgetSupported()) { call.reject("Bitte lange auf den Startbildschirm drücken → Widgets → Catnip.", "unsupported"); return; }
+            boolean ok = m.requestPinAppWidget(new android.content.ComponentName(c, CatnipWidget.class), null, null);
+            JSObject o = new JSObject();
+            o.put("ok", ok);
+            call.resolve(o);
+        } catch (Exception ex) {
+            call.reject("Widget: " + ex.getMessage());
+        }
     }
 
     // Laedt die neue APK (mit Zugangscode) in den Cache und oeffnet die Android-Installation.

@@ -7,7 +7,8 @@ Uhrzeit/Notiz bearbeiten, „+Feline“ pro Eintrag, Aufgabe antippen = Eigensch
 Regeln (täglich, wöchentlich, alle 2 Wochen, monatlich, alle n Tage), **Ampel** (Futter: 6 h gelb, 8 h rot,
 10 h schwarz; Ruhezeit 22–10 Uhr meldet nichts – auch nicht nachträglich), Katzenklo-Zustand, Katzen-Status
 („im Zimmer“, „im Flur“ …), **Miau**-Benachrichtigung mit eigenem Ton, **Statusleiste** wie bei Wetter-Apps
-(Android; ausgeklappt Mini-Übersicht, auch auf dem Sperrbildschirm), Termine wie Impfungen unter „Demnächst“. Reiter **Katzen**: Profil pro Katze mit Foto, eigenen
+(Android; ausgeklappt Mini-Übersicht, auch auf dem Sperrbildschirm), **Widget** für Start- und Sperrbildschirm (jede Person
+stellt es in der App selbst zusammen: „＋ Ins Widget“ bei Aufgaben und Katzen-Status, Mehr → Widget), Termine wie Impfungen unter „Demnächst“. Reiter **Katzen**: Profil pro Katze mit Foto, eigenen
 Status-Optionen, Steckbrief (Geburtstag, Rasse, Chip, Tierarzt, Futter …), **Gesundheit** (Krankheiten,
 Medikamente, Allergien, Impfungen, Tierarzt, Gewicht, Notizen), eigenen Pflege-Aufgaben und Terminen – die
 Termine einer Katze und ihr Geburtstag (automatisch, jährlich, Erinnerung 9 Uhr) stehen im Kalender; **Fotos & Videos** pro
@@ -48,7 +49,7 @@ Kontoname nirgends vorkommt – sonst schlägt der Build fehl.
 | `scripts/build-pages.mjs`, `scripts/deploy-pages.sh` | bündelt API + Oberfläche zu `dist/_worker.js` und deployt nach Pages |
 | `cron/` | Cron-Worker (`wrangler.toml`, `index.js`) |
 | `public/` | Oberfläche, Service Worker, Icons, `install.html` (Download-Seite) |
-| `scripts/patch-android.mjs`, `scripts/native/` | Anpassungen am Android-Projekt, natives Plugin `CatnipNative` (Version, Update, Statusleiste), `CatnipMessagingService` (stille Status-Nachrichten), `StatusNotifier`, Miau-Ton `raw/miau.ogg` |
+| `scripts/patch-android.mjs`, `scripts/native/` | Anpassungen am Android-Projekt, natives Plugin `CatnipNative` (Version, Update, Statusleiste), `CatnipMessagingService` (stille Status-Nachrichten), `StatusNotifier`, `CatnipWidget` (+ `res/`: Layout, Punkte, Widget-Info), Miau-Ton `raw/miau.ogg` |
 | `schema.sql` | Datenbank (kann gefahrlos erneut ausgeführt werden) |
 
 ## Secrets
