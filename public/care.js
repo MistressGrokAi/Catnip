@@ -124,24 +124,36 @@ export function clock(ms, nowMs) {
  * Inhalt der dauerhaften Statusleisten-Benachrichtigung.
  * tasks: aktive Aufgaben (sortiert), last: {task_id: lastAtMs}, counts: {task_id: Anzahl heute}, cats: [{name, emoji, status_text}]
  */
-export function statusPayload(tasks, last, counts, cats, nowMs) {
+export function statusPayload(tasks, last, counts, cats, nowMs, extra = []) {
   const today = berlin(nowMs).day;
   const tt = tasks.filter((t) => timed(t));
   const primary = tt.find((t) => t.kind !== "litter") || tt[0] || null;
   const parts = [];
+  // Ausgeklappte Übersicht (auch auf dem Sperrbildschirm): eine Zeile pro Aufgabe, Katzen, Termin, Vorrat
+  const lines = [];
   let worst = 0;
   for (const t of tt) {
     const lv = level(t, last[t.id], nowMs);
+    const la = last[t.id] || 0;
+    const ico = t.icon ? t.icon + " " : "";
     worst = Math.max(worst, lv || 0);
+    if (t.kind === "litter") lines.push(LEVEL_EMOJI[lv] + " " + (t.icon || "🚽") + " " + t.name + " · " + freshness(t, la, nowMs) + " % frisch");
+    else {
+      const n = isDue(t, today) && Number(t.times_per_day) > 0 ? (counts[t.id] || 0) + "/" + t.times_per_day + " · " : "";
+      lines.push(LEVEL_EMOJI[lv] + " " + ico + t.name + " · " + n + (la ? clock(la, nowMs) : "noch nie"));
+    }
     if (t === primary) continue;
-    if (t.kind === "litter") parts.push((t.icon || "🚽") + " " + t.name + " " + freshness(t, last[t.id], nowMs) + "% " + LEVEL_EMOJI[lv]);
+    if (t.kind === "litter") parts.push((t.icon || "🚽") + " " + t.name + " " + freshness(t, la, nowMs) + "% " + LEVEL_EMOJI[lv]);
     else parts.push((t.icon || "") + " " + t.name + " " + LEVEL_EMOJI[lv]);
   }
   for (const t of tasks) {
     if (timed(t) || !isDue(t, today) || !(Number(t.times_per_day) > 0)) continue;
-    parts.push((t.icon || "") + " " + t.name + " " + (counts[t.id] || 0) + "/" + t.times_per_day);
+    const n = counts[t.id] || 0, want = Number(t.times_per_day);
+    parts.push((t.icon || "") + " " + t.name + " " + n + "/" + want);
+    lines.push((n >= want ? "✅" : "⬜") + " " + (t.icon ? t.icon + " " : "") + t.name + " · " + n + "/" + want);
   }
   const catText = cats.filter((c) => c.status_text).map((c) => (c.emoji || "🐈") + " " + c.name + ": " + c.status_text);
+  lines.push(...catText, ...extra);
   let title = "Catnip", iconText = "🐾", when = 0, lv = 0;
   if (primary) {
     const la = last[primary.id] || 0;
@@ -160,6 +172,7 @@ export function statusPayload(tasks, last, counts, cats, nowMs) {
     when: String(when || 0),
     level: String(lv || 0),
     worst: String(worst),
+    lines: lines.join("\n"),
   };
 }
 

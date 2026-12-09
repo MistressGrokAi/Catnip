@@ -2,11 +2,12 @@
 
 Private App für zwei Personen, nur im dunklen Design. Startseite ist der **Kalender** (Tag heute; Umschalter
 Tag/Woche/Monat/Liste immer sichtbar) mit **Katzen-Pflege**: Futter, Katzenklo, Augen … mit einem Tipp abhaken
-(nimmt die aktuelle Uhrzeit), Einträge nachträglich mit Uhrzeit/Notiz bearbeiten, „+Feline“ pro Eintrag,
+(nimmt die aktuelle Uhrzeit; Katzen mit „automatisch abhaken“ werden mit abgehakt), Einträge nachträglich mit
+Uhrzeit/Notiz bearbeiten, „+Feline“ pro Eintrag, Aufgabe antippen = Eigenschaften und **Verlauf** (wann, wer),
 Regeln (täglich, wöchentlich, alle 2 Wochen, monatlich, alle n Tage), **Ampel** (Futter: 6 h gelb, 8 h rot,
 10 h schwarz; Ruhezeit 22–10 Uhr meldet nichts – auch nicht nachträglich), Katzenklo-Zustand, Katzen-Status
 („im Zimmer“, „im Flur“ …), **Miau**-Benachrichtigung mit eigenem Ton, **Statusleiste** wie bei Wetter-Apps
-(Android), Termine wie Impfungen unter „Demnächst“. Reiter **Katzen**: Profil pro Katze mit Foto, eigenen
+(Android; ausgeklappt Mini-Übersicht, auch auf dem Sperrbildschirm), Termine wie Impfungen unter „Demnächst“. Reiter **Katzen**: Profil pro Katze mit Foto, eigenen
 Status-Optionen, Steckbrief (Geburtstag, Rasse, Chip, Tierarzt, Futter …), **Gesundheit** (Krankheiten,
 Medikamente, Allergien, Impfungen, Tierarzt, Gewicht, Notizen), eigenen Pflege-Aufgaben und Terminen – die
 Termine einer Katze und ihr Geburtstag (automatisch, jährlich, Erinnerung 9 Uhr) stehen im Kalender; **Fotos & Videos** pro
@@ -40,7 +41,7 @@ Kontoname nirgends vorkommt – sonst schlägt der Build fehl.
 | `src/media.js` | Fotos/Videos pro Katze; Videos in 8-MB-Stücken in KV (`vid:<id>:<n>`), Abspielen mit Range |
 | `scripts/make-icon.py` | erzeugt das App-Icon (SVG + Android-Vektor) |
 | `public/care.js` | Rechenregeln (fällig, Ampel, Ruhezeit, Katzenklo) – gemeinsam für Server und App |
-| `care_counts` (D1) | **nur im Backend:** wie oft wer welche Aufgabe eingetragen hat – nur ein Zähler pro Person und Aufgabe, ohne Zeitpunkt. Die App zeigt das nirgends an, es gibt auch keine API dafür. Ansehen: Cloudflare → D1 → `catnip-db` → `care_counts` |
+| `care_counts` (D1) | **nur im Backend:** wie oft wer welche Aufgabe eingetragen hat – ein Zähler pro Person und Aufgabe. Löschen eines Eintrags zählt bei der Person runter, die ihn eingetragen hat. Die App zeigt den Zähler nirgends an, es gibt auch keine API dafür. Ansehen: Cloudflare → D1 → `catnip-db` → `care_counts` |
 | `migrations/` | Datenbank-Änderungen für bestehende Installationen (`wrangler d1 execute catnip-db --remote --file …`) |
 | `src/time.js` | Zeitzone Europe/Berlin, Wiederholungen, Erinnerungszeitpunkte |
 | `src/fcm.js`, `src/webpush.js`, `src/push.js` | Push über Firebase (Android) und Web Push (iPhone/Browser) |

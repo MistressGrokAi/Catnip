@@ -533,3 +533,23 @@ h3.sec { display: flex; align-items: center; gap: 8px; }
 .mv-stage video { width: 100%; }
 .mv-cap { flex: 1; color: #fff; text-align: center; font-size: 15px; padding: 6px; }
 .mv-cap.muted { opacity: .55; }
+
+/* Wer hat eingetragen */
+.who {
+  display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 3px; border-radius: 999px;
+  font-size: 12px; font-weight: 700; line-height: 1; color: #fff; align-self: center;
+  background: color-mix(in srgb, var(--u) 70%, transparent); box-shadow: 0 0 0 1.5px var(--u);
+}
+/* Aufgaben-Details mit Verlauf */
+.tinfo { display: grid; gap: 6px; margin: 0 0 12px; font-size: 14px; }
+.tinfo > div { display: grid; grid-template-columns: 88px 1fr; gap: 8px; }
+.tinfo dt { color: var(--muted); }
+.tinfo dd { margin: 0; }
+.hist-h { margin: 14px 0 4px; font-size: 15px; }
+.hist { display: grid; gap: 1px; }
+.hist-day { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 10px 2px 2px; }
+.hist-row { display: flex; align-items: center; gap: 10px; padding: 8px 6px; border-radius: 10px; text-align: left; font-size: 14px; min-width: 0; }
+.hist-row:hover, .hist-row:active { background: var(--bg3); }
+.h-who { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.h-cats { letter-spacing: 1px; }
+.hist-row .log-note { flex: 1; }

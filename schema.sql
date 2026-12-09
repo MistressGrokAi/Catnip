@@ -114,6 +114,7 @@ CREATE TABLE IF NOT EXISTS cats (
   photo_id TEXT,                  -- Foto (KV)
   info TEXT,                      -- JSON: Geschlecht, kastriert, Rasse, Chip, Tierarzt, Futter, Notizen
   status_options TEXT,            -- JSON-Liste eigener Status-Optionen
+  auto_tick INTEGER NOT NULL DEFAULT 0, -- bei „Erledigt“ automatisch mit abhaken
   sort INTEGER DEFAULT 0,
   active INTEGER DEFAULT 1,
   created_at TEXT NOT NULL
@@ -152,6 +153,7 @@ CREATE TABLE IF NOT EXISTS care_logs (
   day TEXT NOT NULL,                 -- 'YYYY-MM-DD' (Ortszeit)
   note TEXT,
   cats TEXT,                         -- Katzen-IDs, kommagetrennt (+Feline)
+  user_id TEXT,                      -- wer eingetragen hat (Verlauf; alte Einträge leer)
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

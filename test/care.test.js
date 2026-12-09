@@ -72,6 +72,9 @@ test("Statusleiste ändert sich nicht jede Minute", () => {
   assert.match(a.title, /Futter · zuletzt 08:12 · 1\/3 heute/);
   assert.match(a.text, /Augen 1\/2/);
   assert.match(a.text, /Feline: im Zimmer/);
+  // Mini-Übersicht (ausgeklappt / Sperrbildschirm): eine Zeile pro Aufgabe + Katzen + Zusatzzeilen
+  const ov = statusPayload(tasks, last, { f: 1, a: 1 }, cats, at("2026-12-06T09:01:00Z"), ["📅 Morgen 10:00 · Tierarzt"]).lines.split("\n");
+  assert.deepEqual(ov, ["🟢 🍽️ Futter · 1/3 · 08:12", "🟢 🧹 Katzenklo · 94 % frisch", "⬜ 👁️ Augen · 1/2", "🐈 Feline: im Zimmer", "📅 Morgen 10:00 · Tierarzt"]);
   assert.equal(clock(at("2026-12-05T20:40:00Z"), at("2026-12-06T09:00:00Z")), "gestern 21:40");
 });
 

@@ -2,8 +2,10 @@ package de.catnip.app;
 
 // Dauerhafte Benachrichtigung in der Statusleiste (wie bei Wetter-Apps):
 // kleines Symbol mit Text (z. B. "3h" seit dem letzten Füttern), Titel/Text mit Ampel, Uhr zählt live hoch.
+// Ausgeklappt eine Mini-Übersicht (eine Zeile pro Aufgabe, Katzen, nächster Termin, Vorrat) – auch auf dem Sperrbildschirm.
 // Gespeist von stillen FCM-Datennachrichten (type=status) und von der App selbst (CatnipNative.setStatus).
 
+import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -28,11 +30,12 @@ import androidx.core.graphics.drawable.IconCompat;
 import java.util.Map;
 
 public class StatusNotifier {
-    static final String CH_STATUS = "status";
+    static final String CH_STATUS = "overview";   // Standard-Wichtigkeit (lautlos), damit sie auf dem Sperrbildschirm steht
+    static final String CH_STATUS_OLD = "status"; // alter Kanal (niedrige Wichtigkeit = auf dem Sperrbildschirm oft versteckt)
     static final String CH_MIAU = "miau";
     static final String CH_CARE = "care";
     static final int ID = 4711;
-    static final String[] KEYS = {"title", "text", "icon_text", "when", "level", "worst"};
+    static final String[] KEYS = {"title", "text", "icon_text", "when", "level", "worst", "lines"};
 
     static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("catnip_status", Context.MODE_PRIVATE);
@@ -47,12 +50,17 @@ public class StatusNotifier {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null) return;
+        if (nm.getNotificationChannel(CH_STATUS_OLD) != null) {
+            try { nm.deleteNotificationChannel(CH_STATUS_OLD); } catch (Exception ignored) {}
+        }
         if (nm.getNotificationChannel(CH_STATUS) == null) {
-            NotificationChannel ch = new NotificationChannel(CH_STATUS, "Statusleiste", NotificationManager.IMPORTANCE_LOW);
-            ch.setDescription("Dauerhafte Anzeige: Futter, Katzenklo, Katzen");
+            NotificationChannel ch = new NotificationChannel(CH_STATUS, "Übersicht & Sperrbildschirm", NotificationManager.IMPORTANCE_DEFAULT);
+            ch.setDescription("Dauerhafte Mini-Übersicht: Futter, Katzenklo, Katzen, nächster Termin – auch auf dem Sperrbildschirm");
             ch.setShowBadge(false);
             ch.setSound(null, null);
             ch.enableVibration(false);
+            ch.enableLights(false);
+            ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             nm.createNotificationChannel(ch);
         }
         if (nm.getNotificationChannel(CH_MIAU) == null) {
@@ -121,15 +129,31 @@ public class StatusNotifier {
         open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pi = PendingIntent.getActivity(c, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
+        String lines = p.getString("lines", "");
+        NotificationCompat.Style style;
+        if (lines != null && !lines.trim().isEmpty()) {
+            NotificationCompat.InboxStyle inbox = new NotificationCompat.InboxStyle().setBigContentTitle(title);
+            int n = 0;
+            for (String line : lines.split("\n")) {
+                if (line.trim().isEmpty()) continue;
+                if (++n > 9) break;
+                inbox.addLine(line);
+            }
+            style = inbox;
+        } else {
+            style = new NotificationCompat.BigTextStyle().bigText(text);
+        }
+
         NotificationCompat.Builder b = new NotificationCompat.Builder(c, CH_STATUS)
                 .setContentTitle(title)
                 .setContentText(text)
-                .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
+                .setStyle(style)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
                 .setShowWhen(when > 0)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setCategory(NotificationCompat.CATEGORY_STATUS)
                 .setColor(levelColor(lv))
                 .setContentIntent(pi);

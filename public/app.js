@@ -796,7 +796,7 @@
     const rest = d.tasks.filter((x) => !shown.includes(x));
     if (rest.length) {
       html += '<div class="notdue">' + (k === t ? "Heute" : "An diesem Tag") + " nicht dran: " +
-        rest.map((x) => '<button class="linkish" data-manual="' + esc(x.id) + '">' + esc((x.icon ? x.icon + " " : "") + x.name) +
+        rest.map((x) => '<button class="linkish" data-tinfo="' + esc(x.id) + '">' + esc((x.icon ? x.icon + " " : "") + x.name) +
           (x.paused ? " ⏸️" : x.recurrence === "on_off" ? " <small>(ab " + esc(shortDay(CC().onOffPhase(x, k).next)) + ")</small>" : "") + "</button>").join(" · ") + "</div>";
     }
     if (k === t) html += stockHtml(d.stock || []);
@@ -831,7 +831,7 @@
     if (x.recurrence === "on_off" && x.due) { const ph = C.onOffPhase(x, S.cal.day); if (ph.until) sub += " · bis " + esc(shortDay(ph.until)); }
     const label = litter ? "Gereinigt" : "Erledigt";
     let h = '<div class="care-card' + (lv != null ? " " + LV_CLASS[lv] : "") + (litter ? " litter" : "") + '" data-task="' + esc(x.id) + '">' +
-      '<div class="cc-head"><button class="cc-name" data-manual="' + esc(x.id) + '" aria-label="' + esc(x.name) + ': Eintrag mit Uhrzeit/Notiz"><span class="cc-ico">' + esc(x.icon || "✅") +
+      '<div class="cc-head"><button class="cc-name" data-tinfo="' + esc(x.id) + '" aria-label="' + esc(x.name) + ': Details und Verlauf"><span class="cc-ico">' + esc(x.icon || "✅") +
       '</span><span class="cc-txt"><b>' + esc(x.name) + (x.cat_id && catById(x.cat_id) ? ' <span class="cc-cat">· ' + esc(catById(x.cat_id).name) + "</span>" : "") + "</b><small>" + sub + "</small></span></button>" +
       (isToday
         ? '<button class="cc-do" data-do="' + esc(x.id) + '" aria-label="' + esc(x.name) + ": " + label + '"><span>✓</span><small>' + label + "</small></button>"
@@ -855,11 +855,23 @@
       const on = l.cats.includes(c.id);
       return '<button class="cat-tog' + (on ? " on" : "") + '" data-logcat="' + esc(l.id) + '" data-catid="' + esc(c.id) + '">' + (on ? "✓ " : "+") + esc(c.name) + "</button>";
     }).join("");
-    return '<div class="log"><button class="log-main" data-log="' + esc(l.id) + '"><span class="log-time">' + esc(l.at_local.slice(11)) + "</span>" +
+    return '<div class="log"><button class="log-main" data-log="' + esc(l.id) + '"><span class="log-time">' + esc(l.at_local.slice(11)) + "</span>" + whoBadge(l.user_id) +
       (l.note ? '<span class="log-note">📝 ' + esc(l.note) + "</span>" : "") + "</button>" + cats + "</div>";
   }
 
   function findTask(id) { return ((S.care && S.care.tasks) || []).find((x) => x.id === id); }
+  // Wer eingetragen hat: kleines Abzeichen (Avatar oder Anfangsbuchstabe in der eigenen Farbe)
+  function whoBadge(uid) {
+    if (!uid) return "";
+    const u = user(uid);
+    return '<span class="who" style="--u:' + esc(u.color || "#7c5cbf") + '" title="' + esc(u.name) + '">' + esc(u.avatar || String(u.name || "?").slice(0, 1).toUpperCase()) + "</span>";
+  }
+  const whoName = (uid) => { if (!uid) return ""; const u = user(uid); return (u.avatar ? u.avatar + " " : "") + u.name; };
+  // Katzen, die bei „Erledigt“ automatisch mit abgehakt werden (wie auf dem Server)
+  function defaultCatIds(x) {
+    if (x && x.cat_id) return [x.cat_id];
+    return ((S.care && S.care.cats) || []).filter((c) => c.auto_tick).map((c) => c.id);
+  }
   let lastDo = { id: null, t: 0 };
   async function doTask(id) {
     const x = findTask(id);
@@ -869,7 +881,7 @@
     lastDo = { id, t: Date.now() };
     if (navigator.vibrate) navigator.vibrate(20);
     const iso = new Date().toISOString();
-    S.care.logs.push({ id: "tmp" + Date.now(), task_id: id, at: iso, at_local: todayKey() + "T" + nowHM(), day: todayKey(), note: null, cats: [] });
+    S.care.logs.push({ id: "tmp" + Date.now(), task_id: id, at: iso, at_local: todayKey() + "T" + nowHM(), day: todayKey(), note: null, cats: defaultCatIds(x), user_id: S.me && S.me.id });
     x.last_at = iso;
     renderDay();
     try {
@@ -894,9 +906,10 @@
     const isNew = !log;
     const k = S.cal.day, t = todayKey();
     const dflt = isNew ? (k === t ? t + "T" + nowHM() : k + "T12:00") : log.at_local;
-    let sel = isNew ? [] : log.cats.slice();
+    let sel = isNew ? defaultCatIds(x) : log.cats.slice();
     const cats = S.care.cats || [];
     openSheet("<h3>" + esc((x.icon ? x.icon + " " : "") + x.name) + (isNew ? " – Eintrag" : " – bearbeiten") + "</h3>" +
+      (!isNew ? '<p class="hint">' + (log.user_id ? "Eingetragen von <b>" + esc(whoName(log.user_id)) + "</b> · " : "Eingetragen · ") + esc(histWhen(log)) + "</p>" : "") +
       '<form class="form" id="log-form"><div class="row"><label>Datum<input type="date" name="date" required /></label><label>Uhrzeit<input type="time" name="time" required /></label></div>' +
       (cats.length ? '<label>Katzen</label><div class="chips" id="lf-cats">' + cats.map((c) => '<button type="button" class="chip wide" data-c="' + esc(c.id) + '">' + esc((c.emoji || "🐈") + " " + c.name) + "</button>").join("") + "</div>" : "") +
       '<label>Notiz<textarea name="note" maxlength="500" placeholder="z. B. halbe Portion, Tablette gegeben …"></textarea></label>' +
@@ -935,6 +948,61 @@
           try { await api("/api/care/logs/" + log.id, { method: "DELETE" }); closeSheet(); toast("Gelöscht"); refreshDay(); }
           catch (err) { toast(err.message); }
         });
+      });
+  }
+
+  // "Di 8.12. · 21:48" bzw. "Heute · 21:48"
+  function histDay(k) {
+    const t = todayKey();
+    if (k === t) return "Heute";
+    if (k === addDays(t, -1)) return "Gestern";
+    return shortDay(k);
+  }
+  const histWhen = (l) => histDay(l.at_local.slice(0, 10)) + " · " + l.at_local.slice(11);
+
+  // Aufgabe antippen: Eigenschaften + Verlauf (wer hat wann)
+  async function taskInfo(taskId, limit = 40) {
+    const x0 = findTask(taskId);
+    const head = (x) => "<h3>" + esc((x.icon || "✅") + " " + x.name) + (x.cat_id && catById(x.cat_id) ? ' <span class="cc-cat">· ' + esc(catById(x.cat_id).name) + "</span>" : "") + "</h3>";
+    if (x0 && limit === 40) openSheet(head(x0) + '<div class="ev-empty">Lädt …</div>');
+    let d;
+    try { d = await api("/api/care/tasks/" + taskId + "/history?limit=" + limit); } catch (e) { toast(e.message); return; }
+    const x = Object.assign({}, x0 || {}, d.task);
+    const cats = (S.care && S.care.cats) || [];
+    const auto = defaultCatIds(x).map((id) => catById(id)).filter(Boolean);
+    const stock = ((S.care && S.care.stock) || []).filter((st) => st.task_id === x.id);
+    const row = (k, v) => "<div><dt>" + k + "</dt><dd>" + v + "</dd></div>";
+    const last = d.logs[0];
+    let info = row("Regel", esc(ruleText(x)));
+    info += row("Für", x.cat_id && catById(x.cat_id) ? esc(catById(x.cat_id).name) : "Alle Katzen");
+    if (cats.length) info += row("Abhaken", auto.length ? esc(auto.map((c) => (c.emoji || "🐈") + " " + c.name).join(", ")) : '<span class="muted">keine automatisch</span>');
+    info += row("Zuletzt", last ? esc(histWhen(last)) + (last.user_id ? " · " + esc(whoName(last.user_id)) : "") : "noch nie");
+    if (stock.length) info += row("Vorrat", esc(stock.map((st) => (st.icon ? st.icon + " " : "") + st.name + (st.days_left != null ? " (~" + st.days_left + " Tage)" : "")).join(", ")));
+    info += row("Einträge", String(d.total));
+    let hist = "", lastDay = null;
+    for (const l of d.logs) {
+      const k = l.at_local.slice(0, 10);
+      if (k !== lastDay) { hist += '<div class="hist-day">' + esc(histDay(k)) + "</div>"; lastDay = k; }
+      const lc = l.cats.map((id) => catById(id)).filter(Boolean);
+      hist += '<button class="hist-row" data-hlog="' + esc(l.id) + '"><span class="log-time">' + esc(l.at_local.slice(11)) + "</span>" +
+        '<span class="h-who">' + (l.user_id ? whoBadge(l.user_id) + " " + esc(user(l.user_id).name) : '<span class="muted">–</span>') + "</span>" +
+        (lc.length ? '<span class="h-cats" title="' + esc(lc.map((c) => c.name).join(", ")) + '">' + esc(lc.map((c) => c.emoji || "🐈").join("")) + "</span>" : "") +
+        (l.note ? '<span class="log-note">📝 ' + esc(l.note) + "</span>" : "") + "</button>";
+    }
+    openSheet(head(x) + '<dl class="tinfo">' + info + "</dl>" +
+      '<h4 class="hist-h">Verlauf</h4><div class="hist">' + (hist || '<div class="ev-empty">Noch keine Einträge.</div>') + "</div>" +
+      (d.more ? '<div class="btn-row center-row"><button class="ghost small" id="ti-more">Mehr anzeigen</button></div>' : "") +
+      '<div class="form-buttons"><button type="button" class="ghost" id="ti-edit">⚙️ Bearbeiten</button><button type="button" class="primary" id="ti-add">＋ Eintrag</button></div>',
+      (root) => {
+        root.querySelector(".hist").addEventListener("click", (e) => {
+          const b = e.target.closest("[data-hlog]");
+          const l = b && d.logs.find((y) => y.id === b.dataset.hlog);
+          if (l) logForm(x.id, l);
+        });
+        const more = root.querySelector("#ti-more");
+        if (more) more.addEventListener("click", () => taskInfo(taskId, limit + 60));
+        root.querySelector("#ti-add").addEventListener("click", () => logForm(x.id, null));
+        root.querySelector("#ti-edit").addEventListener("click", () => taskForm(x));
       });
   }
 
@@ -1102,6 +1170,7 @@
       if (l && !l.id.startsWith("tmp")) logForm(l.task_id, l);
       return;
     }
+    if ((b = g("[data-tinfo]"))) return taskInfo(b.dataset.tinfo);
     if ((b = g("[data-manual]"))) return logForm(b.dataset.manual, null);
     if ((b = g("[data-cat]"))) return catSheet(S.care.cats.find((c) => c.id === b.dataset.cat));
     if (g("[data-catadd]")) return catProfileForm(null);
@@ -1415,6 +1484,7 @@
       '<label>Rasse<input type="text" name="breed" maxlength="60" placeholder="z. B. EKH" /></label></div>' +
       '<div class="row"><label>Fellfarbe<input type="text" name="coat" maxlength="60" placeholder="z. B. getigert" /></label>' +
       '<label>Chipnummer<input type="text" name="chip" maxlength="40" inputmode="numeric" /></label></div>' +
+      '<label class="switch">✓ Bei „Erledigt“ automatisch mit abhaken <input type="checkbox" name="auto" /></label>' +
       '<label>Tierarzt<textarea name="vet" maxlength="200" placeholder="Praxis, Telefon …"></textarea></label>' +
       '<label>Futter<textarea name="food" maxlength="300" placeholder="Sorte, Menge, was sie nicht mag …"></textarea></label>' +
       '<label>Notizen<textarea name="notes" maxlength="2000" placeholder="Alles Wichtige über ' + esc(c ? c.name : "die Katze") + '"></textarea></label>' +
@@ -1427,6 +1497,7 @@
         f.birthday.value = c && c.birthday ? c.birthday : "";
         f.birthday.max = todayKey();
         for (const k of ["sex", "neutered", "breed", "coat", "chip", "vet", "food", "notes"]) f[k].value = info[k] || "";
+        f.auto.checked = c ? !!c.auto_tick : true;
         const mark = () => {
           root.querySelectorAll("[data-a]").forEach((b) => b.classList.toggle("sel", b.dataset.a === emo));
           root.querySelectorAll("[data-c]").forEach((b) => b.classList.toggle("sel", b.dataset.c === col));
@@ -1438,7 +1509,7 @@
         f.addEventListener("submit", async (e) => {
           e.preventDefault();
           const body = {
-            name: f.name.value.trim(), emoji: emo, color: col, birthday: f.birthday.value || null,
+            name: f.name.value.trim(), emoji: emo, color: col, birthday: f.birthday.value || null, auto_tick: f.auto.checked,
             info: { sex: f.sex.value, neutered: f.neutered.value, breed: f.breed.value, coat: f.coat.value, chip: f.chip.value, vet: f.vet.value, food: f.food.value, notes: f.notes.value },
           };
           try {

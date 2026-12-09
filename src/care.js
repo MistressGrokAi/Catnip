@@ -4,7 +4,7 @@
 import { berlin, isDue, timed, level, inQuiet, since, statusPayload, RULES } from "../public/care.js";
 import { notifyUsers } from "./push.js";
 import { sendFcm, fcmConfigured } from "./fcm.js";
-import { parseLocal, localDay, localDateTime, nextReminder } from "./time.js";
+import { parseLocal, localDay, localDateTime, nextReminder, occurrencesBetween } from "./time.js";
 import { listStock, useStock, runStock } from "./stock.js";
 
 const ID_RE = /^[a-z0-9]{8,40}$/;
@@ -37,12 +37,18 @@ async function getState(env, key) {
 }
 export const bumpRev = (env) => setState(env, "events_rev", Date.now().toString(36));
 
-// Wer welche Aufgabe wie oft erledigt hat: nur ein Zähler pro Person und Aufgabe – ohne Zeitpunkt.
-// Steht nur in der Datenbank (Tabelle care_counts), die App zeigt das nirgends an.
+// Wer welche Aufgabe wie oft erledigt hat: ein Zähler pro Person und Aufgabe (Tabelle care_counts).
+// Steht nur in der Datenbank, die App zeigt ihn nirgends an. Löschen zählt wieder runter.
 async function countUp(env, me, taskId) {
   try {
     await env.DB.prepare("INSERT INTO care_counts (user_id, task_id, n) VALUES (?,?,1) ON CONFLICT(user_id, task_id) DO UPDATE SET n = n + 1")
       .bind(me.id, taskId).run();
+  } catch (e) { console.log("Zähler fehlgeschlagen:", e && e.message); }
+}
+async function countDown(env, userId, taskId) {
+  if (!userId) return;
+  try {
+    await env.DB.prepare("UPDATE care_counts SET n = MAX(n - 1, 0) WHERE user_id=? AND task_id=?").bind(userId, taskId).run();
   } catch (e) { console.log("Zähler fehlgeschlagen:", e && e.message); }
 }
 
@@ -113,11 +119,11 @@ export async function careTasks(env, all = false) {
   await ensureCare(env);
   return (await env.DB.prepare("SELECT * FROM care_tasks" + (all ? "" : " WHERE active=1") + " ORDER BY sort, created_at").all()).results || [];
 }
-const CAT_COLS = "id, name, emoji, color, status_text, status_at, birthday, photo_id, info, status_options, sort";
+const CAT_COLS = "id, name, emoji, color, status_text, status_at, birthday, photo_id, info, status_options, auto_tick, sort";
 function shapeCat(c) {
   if (!c) return c;
   const j = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
-  return { ...c, info: j(c.info, {}), status_options: j(c.status_options, null) };
+  return { ...c, info: j(c.info, {}), status_options: j(c.status_options, null), auto_tick: !!Number(c.auto_tick) };
 }
 async function catsList(env) {
   return ((await env.DB.prepare("SELECT " + CAT_COLS + " FROM cats WHERE active=1 ORDER BY sort, created_at").all()).results || []).map(shapeCat);
@@ -125,7 +131,7 @@ async function catsList(env) {
 function shapeLog(l) {
   return {
     id: l.id, task_id: l.task_id, at: l.at, at_local: localDateTime(Date.parse(l.at)), day: l.day,
-    note: l.note, cats: l.cats ? String(l.cats).split(",").filter(Boolean) : [], updated_at: l.updated_at,
+    note: l.note, cats: l.cats ? String(l.cats).split(",").filter(Boolean) : [], user_id: l.user_id || null, updated_at: l.updated_at,
   };
 }
 function shapeTask(t, day) {
@@ -148,10 +154,45 @@ async function todayCounts(env, day) {
 /** Aktueller Inhalt der Statusleiste (für App und Cron). */
 export async function currentStatus(env, nowMs = Date.now()) {
   await ensureCare(env);
-  const [tasks, cats, counts] = await Promise.all([careTasks(env), catsList(env), todayCounts(env, berlin(nowMs).day)]);
+  const [tasks, cats, counts, stock] = await Promise.all([careTasks(env), catsList(env), todayCounts(env, berlin(nowMs).day), listStock(env, nowMs).catch(() => [])]);
   const last = {};
   for (const t of tasks) last[t.id] = t.last_at ? Date.parse(t.last_at) : 0;
-  return statusPayload(tasks, last, counts, cats, nowMs);
+  return statusPayload(tasks, last, counts, cats, nowMs, await statusExtras(env, stock, nowMs));
+}
+
+// Zusatzzeilen der Übersicht: nächster Termin (7 Tage, ohne tägliche) und knapper Vorrat
+const WD = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+async function statusExtras(env, stock, nowMs) {
+  const out = [];
+  try {
+    const today = localDay(nowMs), to = nowMs + 7 * 864e5;
+    const rows = (await env.DB.prepare("SELECT * FROM events WHERE start_at < ? AND (recurrence IS NOT NULL OR COALESCE(end_at, start_at) >= ?)")
+      .bind(new Date(to).toISOString(), new Date(nowMs - 864e5).toISOString()).all()).results || [];
+    let best = null;
+    for (const ev of rows) {
+      if (ev.recurrence === "daily") continue;
+      const start = Date.parse(ev.start_at);
+      const dur = ev.end_at ? Date.parse(ev.end_at) - start : 0;
+      for (const occ of occurrencesBetween(start, dur, ev.recurrence, nowMs - 864e5, to, 20)) {
+        const ok = ev.all_day ? localDay(occ) >= today : occ + dur >= nowMs;
+        const key = localDay(occ) + (ev.all_day ? "T00:00" : localDateTime(occ).slice(10));
+        if (ok && (!best || key < best.key)) best = { key, occ, ev };
+      }
+    }
+    if (best) {
+      const d = localDay(best.occ);
+      const tomorrow = localDay(parseLocal(today + "T12:00") + 864e5);
+      const dd = new Date(d + "T12:00:00Z");
+      const label = d === today ? "Heute" : d === tomorrow ? "Morgen" : WD[dd.getUTCDay()] + " " + Number(d.slice(8)) + "." + Number(d.slice(5, 7)) + ".";
+      out.push("📅 " + label + (best.ev.all_day ? "" : " " + localDateTime(best.occ).slice(11, 16)) + " · " + best.ev.title);
+    }
+  } catch (e) { console.log("Übersicht/Termin:", e && e.message); }
+  for (const x of stock || []) {
+    if (!x.low && !x.empty) continue;
+    const rest = x.empty ? "leer" : x.days_left != null ? "noch ~" + x.days_left + " Tage" : "noch " + x.amount + (x.unit ? " " + x.unit : "");
+    out.push("📦 " + (x.icon ? x.icon + " " : "") + x.name + ": " + rest);
+  }
+  return out;
 }
 
 export async function getCare(env, url) {
@@ -174,7 +215,7 @@ export async function getCare(env, url) {
     logs: (logs.results || []).map(shapeLog),
     cats,
     stock,
-    status: statusPayload(tasks, last, counts, cats, now),
+    status: statusPayload(tasks, last, counts, cats, now, await statusExtras(env, stock, now)),
   };
 }
 
@@ -195,6 +236,12 @@ async function validCats(env, list) {
   if (!ids.length) return "";
   const have = new Set(((await env.DB.prepare("SELECT id FROM cats").all()).results || []).map((r) => r.id));
   return [...new Set(ids.filter((x) => have.has(x)))].join(",");
+}
+
+async function defaultCats(env, task) {
+  if (task.cat_id) return task.cat_id;
+  const rows = (await env.DB.prepare("SELECT id FROM cats WHERE active=1 AND auto_tick=1 ORDER BY sort, created_at").all()).results || [];
+  return rows.map((r) => r.id).join(",") || null;
 }
 
 function parseAt(v) {
@@ -221,10 +268,11 @@ export async function addLog(request, env, me, after) {
   const day = localDay(ms);
   const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM care_logs WHERE day=? AND task_id=?").bind(day, task.id).first();
   if (n && n.n >= 30) throw bad("Genug Einträge für diesen Tag 🙂");
-  const cats = (await validCats(env, b.cats)) || null;
+  // Ohne Angabe (Knopf „Erledigt“, Wochenplaner): Katze der Aufgabe bzw. alle Katzen mit „automatisch abhaken“
+  const cats = Array.isArray(b.cats) ? (await validCats(env, b.cats)) || null : await defaultCats(env, task);
   const id = newId(), t = nowIso();
-  await env.DB.prepare("INSERT INTO care_logs (id,task_id,at,day,note,cats,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)")
-    .bind(id, task.id, new Date(ms).toISOString(), day, clip(b.note, 500), cats, t, t).run();
+  await env.DB.prepare("INSERT INTO care_logs (id,task_id,at,day,note,cats,user_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)")
+    .bind(id, task.id, new Date(ms).toISOString(), day, clip(b.note, 500), cats, me.id, t, t).run();
   await countUp(env, me, task.id);
   await useStock(env, task.id, 1);
   await refreshTask(env, task.id);
@@ -249,10 +297,12 @@ export async function editLog(request, env, id, after) {
   return { log: shapeLog(await env.DB.prepare("SELECT * FROM care_logs WHERE id=?").bind(id).first()) };
 }
 
-export async function deleteLog(env, id, after) {
-  const l = await env.DB.prepare("SELECT task_id FROM care_logs WHERE id=?").bind(id).first();
+export async function deleteLog(env, me, id, after) {
+  const l = await env.DB.prepare("SELECT task_id, user_id FROM care_logs WHERE id=?").bind(id).first();
   if (!l) return { ok: true };
   await env.DB.prepare("DELETE FROM care_logs WHERE id=?").bind(id).run();
+  // Zähler der Person, die eingetragen hat (alte Einträge ohne Person: wer löscht)
+  await countDown(env, l.user_id || me.id, l.task_id);
   await useStock(env, l.task_id, -1);
   await refreshTask(env, l.task_id);
   await bumpRev(env);
@@ -260,12 +310,22 @@ export async function deleteLog(env, id, after) {
   return { ok: true };
 }
 
+/** Verlauf einer Aufgabe: die letzten Einträge über alle Tage (mit Person). */
+export async function taskHistory(env, taskId, url) {
+  const task = await env.DB.prepare("SELECT * FROM care_tasks WHERE id=?").bind(taskId).first();
+  if (!task) throw Object.assign(new Error("Aufgabe nicht gefunden"), { status: 404 });
+  const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 40, 1), 200);
+  const rows = (await env.DB.prepare("SELECT * FROM care_logs WHERE task_id=? ORDER BY at DESC LIMIT ?").bind(taskId, limit + 1).all()).results || [];
+  const total = await env.DB.prepare("SELECT COUNT(*) AS n FROM care_logs WHERE task_id=?").bind(taskId).first();
+  return { task: shapeTask(task, localDay(Date.now())), logs: rows.slice(0, limit).map(shapeLog), more: rows.length > limit, total: (total && total.n) || 0 };
+}
+
 /** Letzten Eintrag eines Tages entfernen (Minus im Wochenplaner). */
-export async function removeLastLog(env, taskId, day, after) {
+export async function removeLastLog(env, me, taskId, day, after) {
   if (!DAY_RE.test(String(day || ""))) throw bad("Tag fehlt");
   const last = await env.DB.prepare("SELECT id FROM care_logs WHERE day=? AND task_id=? ORDER BY at DESC LIMIT 1").bind(day, String(taskId || "")).first();
   if (!last) return { ok: true, removed: 0 };
-  await deleteLog(env, last.id, after);
+  await deleteLog(env, me, last.id, after);
   return { ok: true, removed: 1 };
 }
 
@@ -433,16 +493,17 @@ export async function saveCat(request, env, me, id, after) {
   const photo = b.photo_id !== undefined ? (ID_RE.test(String(b.photo_id || "")) ? b.photo_id : null) : c && c.photo_id;
   const info = JSON.stringify(cleanInfo(b.info, c && c.info ? JSON.parse(c.info) : {}));
   const opts = b.status_options !== undefined ? JSON.stringify(cleanOptions(b.status_options)) : c && c.status_options;
+  const auto = b.auto_tick !== undefined ? (b.auto_tick ? 1 : 0) : c ? Number(c.auto_tick) || 0 : 1;
   let st = c ? c.status_text : null, sat = c ? c.status_at : null;
   if (b.status_text !== undefined) { st = clip(b.status_text, 60); sat = t; }
   if (!id) {
     const max = await env.DB.prepare("SELECT COALESCE(MAX(sort),0) AS s FROM cats").first();
     id = newId();
-    await env.DB.prepare("INSERT INTO cats (id,name,emoji,color,status_text,status_at,birthday,photo_id,info,status_options,sort,active,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?)")
-      .bind(id, name, emoji, color || null, st, sat, birthday, photo || null, info, opts || null, (max.s || 0) + 1, t).run();
+    await env.DB.prepare("INSERT INTO cats (id,name,emoji,color,status_text,status_at,birthday,photo_id,info,status_options,auto_tick,sort,active,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?)")
+      .bind(id, name, emoji, color || null, st, sat, birthday, photo || null, info, opts || null, auto, (max.s || 0) + 1, t).run();
   } else {
-    await env.DB.prepare("UPDATE cats SET name=?, emoji=?, color=?, status_text=?, status_at=?, birthday=?, photo_id=?, info=?, status_options=? WHERE id=?")
-      .bind(name, emoji, color || null, st, sat, birthday, photo || null, info, opts || null, id).run();
+    await env.DB.prepare("UPDATE cats SET name=?, emoji=?, color=?, status_text=?, status_at=?, birthday=?, photo_id=?, info=?, status_options=?, auto_tick=? WHERE id=?")
+      .bind(name, emoji, color || null, st, sat, birthday, photo || null, info, opts || null, auto, id).run();
   }
   if (!c || c.birthday !== birthday || c.name !== name) await syncBirthday(env, me, { id, name, birthday, active: 1 });
   await bumpRev(env);
@@ -531,7 +592,7 @@ export async function sendMiau(env, me, toIds) {
 export async function pushStatus(env, force = false, nowMs = Date.now()) {
   if (!fcmConfigured(env)) return { sent: 0 };
   const st = await currentStatus(env, nowMs);
-  const sig = [st.title, st.text, st.icon_text, st.when, st.level, st.worst].join("|");
+  const sig = [st.title, st.text, st.icon_text, st.when, st.level, st.worst, st.lines].join("|");
   if (!force && sig === (await getState(env, "status_sig"))) return { sent: 0, same: true };
   await setState(env, "status_sig", sig);
   const rows = (await env.DB.prepare("SELECT token FROM fcm_tokens WHERE COALESCE(status,1)=1").all()).results || [];

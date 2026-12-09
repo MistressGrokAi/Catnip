@@ -9,7 +9,7 @@ import {
   parseLocal, localDay, localDateTime, occurrencesBetween, nextReminder, humanWhen, RECURRENCES,
 } from "./time.js";
 import {
-  getCare, addLog, editLog, deleteLog, removeLastLog, weekCare, saveTask, deleteTask, renameTask, quickTask,
+  getCare, addLog, editLog, deleteLog, removeLastLog, taskHistory, weekCare, saveTask, deleteTask, renameTask, quickTask,
   saveCat, deleteCat, sendMiau, pushStatus, currentStatus, careTasks, listCats, saveRecord, deleteRecord,
 } from "./care.js";
 
@@ -151,9 +151,11 @@ async function route(request, env, ctx) {
     if (path === "/api/care/logs" && method === "POST") return json(await addLog(request, env, me, statusLater), 201);
     m = path.match(/^\/api\/care\/logs\/([a-z0-9]{8,40})$/);
     if (m && method === "PATCH") return json(await editLog(request, env, m[1], statusLater));
-    if (m && method === "DELETE") return json(await deleteLog(env, m[1], statusLater));
+    if (m && method === "DELETE") return json(await deleteLog(env, me, m[1], statusLater));
     if (path === "/api/care/tasks" && method === "GET") return json({ tasks: await careTasks(env) });
     if (path === "/api/care/tasks" && method === "POST") { const r = await saveTask(request, env, null); statusLater(); return json(r, 201); }
+    m = path.match(/^\/api\/care\/tasks\/([a-z0-9]{8,40})\/history$/);
+    if (m && method === "GET") return json(await taskHistory(env, m[1], url));
     m = path.match(/^\/api\/care\/tasks\/([a-z0-9]{8,40})$/);
     if (m && method === "PATCH") { const r = await saveTask(request, env, m[1]); statusLater(); return json(r); }
     if (m && method === "DELETE") { const r = await deleteTask(env, m[1]); statusLater(); return json(r); }
@@ -199,7 +201,7 @@ async function route(request, env, ctx) {
       const fake = { json: async () => ({ task_id: b.item_id, day: b.day }) };
       return json(await addLog(fake, env, me, statusLater), 201);
     }
-    if (path === "/api/tracker/marks" && method === "DELETE") { const b = await readJson(request); return json(await removeLastLog(env, b.item_id, b.day, statusLater)); }
+    if (path === "/api/tracker/marks" && method === "DELETE") { const b = await readJson(request); return json(await removeLastLog(env, me, b.item_id, b.day, statusLater)); }
     if (path === "/api/week/items" && method === "POST") return addWeekItem(request, env, me);
     m = path.match(/^\/api\/week\/items\/([a-z0-9]{8,40})$/);
     if (m && method === "PATCH") return editWeekItem(request, env, m[1]);
